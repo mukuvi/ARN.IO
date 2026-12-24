@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { login, register } from "../api";
 
@@ -8,14 +8,26 @@ export default function Authenticate() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(false);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let message = sessionStorage.getItem("arn_login_notice") || "";
+    sessionStorage.removeItem("arn_login_notice");
+    if (!message && new URLSearchParams(window.location.search).get("expired")) {
+      message = "Your session expired. Please sign in again.";
+    }
+    if (message) setNotice(message);
+  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
+      setError("");
+      setNotice("");
       const data = isLogin ? await login(email, password) : await register(name, email, password);
       localStorage.setItem("arn_token", data.token);
       localStorage.setItem("arn_user", JSON.stringify(data.user));
@@ -41,6 +53,12 @@ export default function Authenticate() {
           <p className="text-gray-500 text-center mb-6 text-sm">
             {isLogin ? "Sign in to continue reading" : "Join ARN.IO and start reading"}
           </p>
+
+          {notice && !error && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 mb-4 text-amber-700 text-sm text-center">
+              {notice}
+            </div>
+          )}
 
           {error && (
             <div className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 mb-4 text-red-600 text-sm text-center">

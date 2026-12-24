@@ -42,7 +42,6 @@ export default function Dashboard() {
   const [fullText, setFullText] = useState(null);
   const [fullTextLoading, setFullTextLoading] = useState(false);
   const [bookFileUrl, setBookFileUrl] = useState(null);
-  const [bookFileType, setBookFileType] = useState(null);
   const [readerFullscreen, setReaderFullscreen] = useState(false);
 
   useEffect(() => {
@@ -58,6 +57,7 @@ export default function Dashboard() {
   async function loadData() {
     try {
       const [meRes, booksRes, progRes, statsRes] = await Promise.all([api.getMe(), api.getBooks(), api.getProgress(), api.getStats()]);
+      if (meRes.token) localStorage.setItem("arn_token", meRes.token);
       setUser(meRes.user);
       setBooks(booksRes.books);
       setProgress(progRes.progress);
@@ -65,13 +65,16 @@ export default function Dashboard() {
       if (progRes.streak) setStreak(progRes.streak);
       localStorage.setItem("arn_user", JSON.stringify(meRes.user));
     } catch (err) {
-      if (err.message === "Invalid token" || err.message === "Token expired" || err.message === "No token provided") {
-        localStorage.removeItem("arn_token");
-        localStorage.removeItem("arn_user");
-        navigate("/login");
-      } else {
-        console.error("Dashboard load error:", err);
-        setUser(JSON.parse(localStorage.getItem("arn_user")));
+      if (err?.status === 401 || err?.status === 403) {
+        // api.js clears the stale session and sends the user to /login.
+        return;
+      }
+      console.error("Dashboard load error:", err);
+      try {
+        const cachedUser = JSON.parse(localStorage.getItem("arn_user"));
+        setUser(cachedUser);
+      } catch {
+        setUser(null);
       }
     } finally {
       setLoading(false);
@@ -86,10 +89,10 @@ export default function Dashboard() {
     setReadingMode("summary");
     setFullText(null);
     if (bookFileUrl) { URL.revokeObjectURL(bookFileUrl); setBookFileUrl(null); }
-    setBookFileType(null);
     try {
       const res = await api.getBook(book.id);
-      setChapters(res.chapters || []);
+      const chapterList = res.chapters || [];
+      setChapters(chapterList);
       const prog = progress.find((p) => p.book_id === book.id);
       const chapNum = prog?.current_chapter || 1;
       const chapRes = await api.getChapter(book.id, chapNum);
@@ -97,16 +100,17 @@ export default function Dashboard() {
       const [notesRes, chatRes] = await Promise.all([api.getBookNotes(book.id), api.getAiHistory(book.id)]);
       setNotes(notesRes.notes || []);
       setChatMessages(chatRes.chats || []);
+      const totalChapters = chapterList.length || Number(book.total_chapters) || 1;
+      const pct = prog?.progress_percent ?? Math.round((chapNum / totalChapters) * 100);
+      await api.updateProgress(book.id, { currentChapter: chapNum, progressPercent: pct });
+      const progRes = await api.getProgress();
+      setProgress(progRes.progress);
+      if (progRes.streak) setStreak(progRes.streak);
     } catch (e) {
       console.error(e);
     } finally {
       setChapterLoading(false);
     }
-    try {
-      await api.updateProgress(book.id, { currentChapter: 1, progressPercent: 5 });
-      const progRes = await api.getProgress();
-      setProgress(progRes.progress);
-    } catch {}
   }
 
   async function goToChapter(num) {
@@ -115,10 +119,12 @@ export default function Dashboard() {
     try {
       const res = await api.getChapter(selectedBook.id, num);
       setCurrentChapter(res.chapter);
-      const pct = Math.round((num / (selectedBook.total_chapters || 5)) * 100);
+      const totalChapters = chapters.length || Number(selectedBook.total_chapters) || 1;
+      const pct = Math.round((num / totalChapters) * 100);
       await api.updateProgress(selectedBook.id, { currentChapter: num, progressPercent: Math.min(pct, 100) });
       const progRes = await api.getProgress();
       setProgress(progRes.progress);
+      if (progRes.streak) setStreak(progRes.streak);
     } catch (e) {
       console.error(e);
     } finally {
@@ -158,7 +164,9 @@ export default function Dashboard() {
     try {
       await api.deleteNote(id);
       setNotes((prev) => prev.filter((n) => n.id !== id));
-    } catch {}
+    } catch (e) {
+      console.error(e);
+    }
   }
 
   const filteredBooks = books.filter(
@@ -437,7 +445,6 @@ export default function Dashboard() {
                               // Try to load the original file first (PDF with images)
                               const file = await api.getBookFile(selectedBook.id);
                               setBookFileUrl(file.url);
-                              setBookFileType(file.type);
                             } catch {
                               // Fall back to plain text
                               try {
@@ -775,7 +782,7 @@ export default function Dashboard() {
                     <p className="text-xs text-gray-500 mt-1">Completed</p>
                   </div>
                   <div className="bg-white border border-gray-200 rounded-xl p-4">
-                    <p className="text-2xl font-bold text-orange-500">{streak.current || stats?.maxStreak || 0}</p>
+                    <p className="text-2xl font-bold text-orange-500">{streak.current ?? stats?.maxStreak ?? 0}</p>
                     <p className="text-xs text-gray-500 mt-1">Day Streak</p>
                   </div>
                   <div className="bg-white border border-gray-200 rounded-xl p-4">
@@ -914,7 +921,7 @@ export default function Dashboard() {
                 <label className="block text-sm text-gray-600 mb-1">Upload a file or paste content *</label>
                 <label className="flex items-center justify-center gap-2 px-4 py-3 bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-orange-400 transition-colors mb-2">
                   <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                  <span className="text-sm text-gray-500">{uploadData.content ? "File loaded - change file" : "Choose a file (.pdf, .docx, .doc, .txt, .md, .html, .rtf)"}</span>
+                  <span className="text-sm text-gray-500">{uploadData.content || uploadData.file ? "File loaded - change file" : "Choose a file (.pdf, .docx, .doc, .txt, .md, .html, .rtf)"}</span>
                   <input type="file" accept=".pdf,.docx,.doc,.txt,.md,.html,.rtf,.odt,.text" onChange={handleFileRead} className="hidden" />
                 </label>
                 <textarea value={uploadData.content} onChange={e => setUploadData(prev => ({ ...prev, content: e.target.value }))}
@@ -923,7 +930,7 @@ export default function Dashboard() {
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button onClick={() => setShowUpload(false)} className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-sm font-medium transition-colors">Cancel</button>
-                <button onClick={handleUpload} disabled={uploading || !uploadData.title || !uploadData.content}
+                <button onClick={handleUpload} disabled={uploading || !uploadData.title || (!uploadData.content && !uploadData.file)}
                   className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:bg-orange-300 text-white rounded-xl text-sm font-medium transition-colors">
                   {uploading ? "Uploading..." : "Upload Document"}
                 </button>

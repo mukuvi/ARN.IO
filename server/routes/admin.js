@@ -2,6 +2,7 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import pool from "../database.js";
 import { authenticateToken, requireAdmin } from "../middleware/auth.js";
+import { deleteObject } from "../storage.js";
 
 const router = express.Router();
 
@@ -179,15 +180,18 @@ router.put("/books/:id", async (req, res) => {
 
 router.delete("/books/:id", async (req, res) => {
   try {
-    // Delete the original file from disk if it exists
     const bookRow = (await pool.query("SELECT file_path FROM books WHERE id=$1", [req.params.id])).rows[0];
     if (bookRow?.file_path) {
-      const fs = await import("fs");
-      const path = await import("path");
-      const { fileURLToPath } = await import("url");
-      const __dirname = path.dirname(fileURLToPath(import.meta.url));
-      const filePath = path.join(__dirname, "..", "uploads", bookRow.file_path);
-      try { fs.unlinkSync(filePath); } catch {}
+      if (bookRow.file_path.startsWith("uploads/")) {
+        await deleteObject(bookRow.file_path);
+      } else {
+        const fs = await import("fs");
+        const path = await import("path");
+        const { fileURLToPath } = await import("url");
+        const __dirname = path.dirname(fileURLToPath(import.meta.url));
+        const filePath = path.join(__dirname, "..", "uploads", path.basename(bookRow.file_path));
+        try { fs.unlinkSync(filePath); } catch {}
+      }
     }
     await pool.query("DELETE FROM ai_chats WHERE book_id=$1", [req.params.id]);
     await pool.query("DELETE FROM notes WHERE book_id=$1", [req.params.id]);

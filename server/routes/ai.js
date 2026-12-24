@@ -10,16 +10,57 @@ summarize chapters, explain concepts, answer questions about literature, and pro
 Be concise, helpful, and engaging. When discussing a specific book, reference its actual content, themes, characters, and plot points accurately.
 Format your responses with markdown for readability.`;
 
-// Call Groq API (free, OpenAI-compatible - uses Llama 3)
+// Pick whichever server-side AI key is configured.
+function getServerAiConfig() {
+  if (process.env.GROQ_API_KEY) {
+    return {
+      provider: "groq",
+      apiKey: process.env.GROQ_API_KEY,
+      baseUrl: process.env.AI_BASE_URL || "https://api.groq.com/openai/v1",
+      model: process.env.AI_MODEL || process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    };
+  }
+  if (process.env.GEMINI_API_KEY) {
+    return {
+      provider: "gemini",
+      apiKey: process.env.GEMINI_API_KEY,
+      baseUrl:
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+      model: process.env.AI_MODEL || "gemini-2.5-flash",
+    };
+  }
+  if (process.env.OPENAI_API_KEY) {
+    return {
+      provider: "openai",
+      apiKey: process.env.OPENAI_API_KEY,
+      baseUrl: "https://api.openai.com/v1",
+      model: process.env.AI_MODEL || "gpt-4o-mini",
+    };
+  }
+  if (process.env.DEEPSEEK_API_KEY) {
+    return {
+      provider: "deepseek",
+      apiKey: process.env.DEEPSEEK_API_KEY,
+      baseUrl: process.env.AI_BASE_URL || "https://api.deepseek.com/v1",
+      model: process.env.AI_MODEL || "deepseek-chat",
+    };
+  }
+  return null;
+}
+
+// Call an OpenAI-compatible chat completions API (Groq, Gemini, OpenAI, etc.)
 async function callAI(message, bookContext, chatHistory, config = null) {
-  const provider = config?.provider || "groq";
-  const apiKey = config?.apiKey || process.env.GROQ_API_KEY;
+  const fallback = config ? null : getServerAiConfig();
+  const provider = config?.provider || fallback?.provider || "groq";
+  const apiKey = config?.apiKey || fallback?.apiKey || process.env.GROQ_API_KEY;
   const baseUrl =
     config?.baseUrl ||
+    fallback?.baseUrl ||
     process.env.AI_BASE_URL ||
     "https://api.groq.com/openai/v1";
   const model =
     config?.model ||
+    fallback?.model ||
     process.env.AI_MODEL ||
     process.env.GROQ_MODEL ||
     "llama-3.3-70b-versatile";
@@ -155,6 +196,31 @@ function localReply(message, bookContext) {
   return `I can help with ${title} by ${author}. Ask about its summary, chapters, author or themes.`;
 }
 
+async function localBookSuggestions(userBooks) {
+  const genres = [
+    ...new Set((userBooks || []).map((b) => b.genre).filter(Boolean)),
+  ];
+  const query = genres[0] || "popular fiction";
+  try {
+    const response = await fetch(
+      `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=3&fields=title,author_name,first_publish_year`,
+      { signal: AbortSignal.timeout(5000) },
+    );
+    if (!response.ok) return null;
+    const data = await response.json();
+    const books = (data.docs || []).slice(0, 3);
+    if (books.length === 0) return null;
+    const lines = books.map((book, index) => {
+      const author = book.author_name?.[0] ? ` by ${book.author_name[0]}` : "";
+      const year = book.first_publish_year ? ` (${book.first_publish_year})` : "";
+      return `${index + 1}. ${book.title}${author}${year}`;
+    });
+    return `Here are 3 reading suggestions${genres[0] ? ` in ${genres[0]}` : ""}:\n\n${lines.join("\n")}\n\nAdd an AI key in Profile -> AI for deeper personalized recommendations.`;
+  } catch {
+    return null;
+  }
+}
+
 // Chat with AI about a book
 router.post("/chat", authenticateToken, async (req, res) => {
   try {
@@ -163,6 +229,7 @@ router.post("/chat", authenticateToken, async (req, res) => {
 
     // Gather book context if a book is selected
     let bookContext = null;
+    let userBooks = [];
     if (bookId) {
       const book = (await pool.query("SELECT id, title, author, genre, description FROM books WHERE id=$1", [bookId])).rows[0];
       if (book) {
@@ -184,7 +251,7 @@ router.post("/chat", authenticateToken, async (req, res) => {
       }
     } else {
       // General chat - provide user's library context for recommendations
-      const userBooks = (await pool.query(`
+      userBooks = (await pool.query(`
         SELECT b.title, b.author, b.genre, rp.progress_percent 
         FROM reading_progress rp JOIN books b ON b.id = rp.book_id 
         WHERE rp.user_id = $1 ORDER BY rp.last_read DESC LIMIT 10
@@ -251,6 +318,13 @@ router.post("/chat", authenticateToken, async (req, res) => {
         if (reply) source = "groq";
       } catch (aiErr) {
         console.error("AI error:", aiErr.message);
+      }
+    }
+
+    if (!reply) {
+      if (/recommend|suggest|what should i read|next book/i.test(message)) {
+        reply = await localBookSuggestions(userBooks);
+        if (reply) source = "suggestions";
       }
     }
 

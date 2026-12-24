@@ -30,6 +30,7 @@ export default function Admin() {
   async function loadAdmin() {
     try {
       const meRes = await api.getMe();
+      if (meRes.token) localStorage.setItem("arn_token", meRes.token);
       if (meRes.user.role !== "admin") { navigate("/dashboard"); return; }
       setUser(meRes.user);
       const [statsRes, usersRes, booksRes] = await Promise.all([api.adminGetStats(), api.adminGetUsers(), api.adminGetBooks()]);
@@ -38,7 +39,7 @@ export default function Admin() {
       setBooks(booksRes.books);
     } catch (e) {
       console.error(e);
-      navigate("/dashboard");
+      if (e?.status !== 401 && e?.status !== 403) navigate("/dashboard");
     } finally {
       setLoading(false);
     }

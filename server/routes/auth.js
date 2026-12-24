@@ -43,6 +43,13 @@ router.post("/login", async (req, res) => {
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) return res.status(401).json({ error: "Invalid email or password" });
 
+    if (user.blacklisted) {
+      return res.status(403).json({
+        error: "Your account has been suspended. Contact an administrator.",
+        code: "ACCOUNT_SUSPENDED",
+      });
+    }
+
     await pool.query("UPDATE users SET last_login=NOW() WHERE id=$1", [user.id]);
 
     res.json({ message: "Login successful", token: generateToken(user), user: { id: user.id, name: user.name, email: user.email, profilePic: user.profile_pic, role: user.role, bio: user.bio, lastLogin: new Date().toISOString() } });
@@ -57,7 +64,7 @@ router.get("/me", authenticateToken, async (req, res) => {
     const result = await pool.query("SELECT id,name,email,profile_pic,role,bio,created_at,last_login FROM users WHERE id=$1", [req.user.id]);
     const user = result.rows[0];
     if (!user) return res.status(404).json({ error: "User not found" });
-    res.json({ user: { id: user.id, name: user.name, email: user.email, profilePic: user.profile_pic, role: user.role, bio: user.bio, createdAt: user.created_at, lastLogin: user.last_login } });
+    res.json({ user: { id: user.id, name: user.name, email: user.email, profilePic: user.profile_pic, role: user.role, bio: user.bio, createdAt: user.created_at, lastLogin: user.last_login }, token: generateToken(user) });
   } catch (e) {
     console.error("Get me:", e);
     res.status(500).json({ error: "Failed to get user" });

@@ -176,8 +176,11 @@ router.get("/:id/chapters/:num", authenticateToken, async (req, res) => {
   try {
     const chapter = (
       await pool.query(
-        "SELECT * FROM chapters WHERE book_id=$1 AND chapter_number=$2",
-        [req.params.id, req.params.num],
+        `SELECT c.* FROM chapters c
+         JOIN books b ON b.id = c.book_id
+         WHERE c.book_id=$1 AND c.chapter_number=$2
+           AND (b.uploaded_by=$3 OR b.uploaded_by IN (SELECT id FROM users WHERE role='admin'))`,
+        [req.params.id, req.params.num, req.user.id],
       )
     ).rows[0];
     if (!chapter) return res.status(404).json({ error: "Chapter not found" });
@@ -781,9 +784,6 @@ router.delete("/:id", authenticateToken, async (req, res) => {
       req.params.id,
     ]);
     await pool.query("DELETE FROM chapters WHERE book_id=$1", [req.params.id]);
-    await pool.query("DELETE FROM daily_streaks WHERE user_id=$1", [
-      req.user.id,
-    ]);
     await pool.query("DELETE FROM books WHERE id=$1", [req.params.id]);
 
     res.json({ message: "Book deleted" });

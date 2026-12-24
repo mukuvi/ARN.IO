@@ -76,4 +76,19 @@ app.get("/api/cron/cleanup", async (req, res) => {
   }
 });
 
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err?.code === "LIMIT_FILE_SIZE") {
+    return res.status(413).json({ error: "File is larger than 50 MB" });
+  }
+  if (err?.type === "entity.too.large") {
+    return res.status(413).json({ error: "Request body is too large" });
+  }
+  if (err?.message === "Not allowed by CORS") {
+    return res.status(403).json({ error: "Origin not allowed" });
+  }
+  console.error("Unhandled error:", err);
+  return res.status(500).json({ error: "Server error" });
+});
+
 export default app;
