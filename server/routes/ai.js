@@ -2,13 +2,22 @@ import express from "express";
 import pool from "../database.js";
 import { authenticateToken } from "../middleware/auth.js";
 import { decryptSecret } from "../crypto.js";
+import { formatSummaryMarkdown } from "../textUtils.js";
 
 const router = express.Router();
 
-const SYSTEM_PROMPT = `You are ARN.IO's intelligent reading assistant. You help readers understand books, 
-summarize chapters, explain concepts, answer questions about literature, and provide reading recommendations. 
+const SYSTEM_PROMPT = `You are ARN.IO's intelligent reading assistant. You help readers understand books,
+summarize chapters, explain concepts, answer questions about literature, and provide reading recommendations.
 Be concise, helpful, and engaging. When discussing a specific book, reference its actual content, themes, characters, and plot points accurately.
-Format your responses with markdown for readability.`;
+
+FORMATTING RULES:
+- Write in clean Markdown.
+- Use short paragraphs with blank lines between them.
+- Bold key terms and important takeaways with **bold**.
+- Use "- " bullet lists for lists of points.
+- Use ### subheadings when they improve readability.
+- Never use em dashes or en dashes. Use commas, periods, or short hyphens instead.
+- Remove filler and avoid repeating the question or adding unnecessary disclaimers.`;
 
 // Pick whichever server-side AI key is configured.
 function getServerAiConfig() {
@@ -331,6 +340,8 @@ router.post("/chat", authenticateToken, async (req, res) => {
     if (!reply) {
       reply = localReply(message, bookContext);
     }
+
+    reply = formatSummaryMarkdown(reply);
 
     await pool.query(
       "INSERT INTO ai_chats (user_id, book_id, role, message) VALUES ($1,$2,$3,$4)",

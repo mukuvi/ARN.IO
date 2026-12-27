@@ -141,16 +141,43 @@ router.delete("/account", authenticateToken, async (req, res) => {
 router.get("/stats", authenticateToken, async (req, res) => {
   try {
     const userId = req.user.id;
-    const booksInProgress = (await pool.query("SELECT COUNT(*) as count FROM reading_progress WHERE user_id=$1", [userId])).rows[0].count;
-    const totalNotes = (await pool.query("SELECT COUNT(*) as count FROM notes WHERE user_id=$1", [userId])).rows[0].count;
-    const totalChats = (await pool.query("SELECT COUNT(*) as count FROM ai_chats WHERE user_id=$1 AND role='user'", [userId])).rows[0].count;
+    const [
+      booksInProgressRes,
+      totalNotesRes,
+      totalChatsRes,
+      progressRes,
+      streakDatesRes,
+      sessionsRes,
+      recentActivityRes,
+      favoriteGenreRes,
+    ] = await Promise.all([
+      pool.query("SELECT COUNT(*) as count FROM reading_progress WHERE user_id=$1", [userId]),
+      pool.query("SELECT COUNT(*) as count FROM notes WHERE user_id=$1", [userId]),
+      pool.query("SELECT COUNT(*) as count FROM ai_chats WHERE user_id=$1 AND role='user'", [userId]),
+      pool.query("SELECT progress_percent, streak_days FROM reading_progress WHERE user_id=$1", [userId]),
+      pool.query("SELECT DISTINCT streak_date FROM daily_streaks WHERE user_id = $1 ORDER BY streak_date DESC", [userId]),
+      pool.query("SELECT COALESCE(SUM(minutes_read),0) as totalminutes, COALESCE(SUM(pages_read),0) as totalpages, COALESCE(SUM(chapters_read),0) as totalchapters FROM reading_sessions WHERE user_id=$1", [userId]),
+      pool.query(`
+        SELECT rp.last_read, b.title FROM reading_progress rp
+        JOIN books b ON b.id = rp.book_id
+        WHERE rp.user_id=$1 ORDER BY rp.last_read DESC LIMIT 5
+      `, [userId]),
+      pool.query(`
+        SELECT b.genre, COUNT(*) as count FROM reading_progress rp
+        JOIN books b ON b.id = rp.book_id
+        WHERE rp.user_id=$1 GROUP BY b.genre ORDER BY count DESC LIMIT 1
+      `, [userId]),
+    ]);
 
-    const progress = (await pool.query("SELECT progress_percent, streak_days FROM reading_progress WHERE user_id=$1", [userId])).rows;
+    const booksInProgress = booksInProgressRes.rows[0].count;
+    const totalNotes = totalNotesRes.rows[0].count;
+    const totalChats = totalChatsRes.rows[0].count;
+    const progress = progressRes.rows;
     const avgProgress = progress.length > 0 ? Math.round(progress.reduce((a, p) => a + parseFloat(p.progress_percent), 0) / progress.length) : 0;
     const completedBooks = progress.filter(p => parseFloat(p.progress_percent) >= 100).length;
 
     // Real streak from daily_streaks table
-    const streakDates = (await pool.query("SELECT DISTINCT streak_date FROM daily_streaks WHERE user_id = $1 ORDER BY streak_date DESC", [userId])).rows;
+    const streakDates = streakDatesRes.rows;
     let currentStreak = 0, longestStreak = 0;
     if (streakDates.length > 0) {
       const dates = streakDates.map(r => { const d = new Date(r.streak_date); d.setHours(0,0,0,0); return d; });
@@ -172,19 +199,9 @@ router.get("/stats", authenticateToken, async (req, res) => {
     const totalStreak = currentStreak;
     const maxStreak = longestStreak;
 
-    const sessions = (await pool.query("SELECT COALESCE(SUM(minutes_read),0) as totalminutes, COALESCE(SUM(pages_read),0) as totalpages, COALESCE(SUM(chapters_read),0) as totalchapters FROM reading_sessions WHERE user_id=$1", [userId])).rows[0];
-
-    const recentActivity = (await pool.query(`
-      SELECT rp.last_read, b.title FROM reading_progress rp 
-      JOIN books b ON b.id = rp.book_id 
-      WHERE rp.user_id=$1 ORDER BY rp.last_read DESC LIMIT 5
-    `, [userId])).rows;
-
-    const favoriteGenreResult = (await pool.query(`
-      SELECT b.genre, COUNT(*) as count FROM reading_progress rp 
-      JOIN books b ON b.id = rp.book_id 
-      WHERE rp.user_id=$1 GROUP BY b.genre ORDER BY count DESC LIMIT 1
-    `, [userId])).rows;
+    const sessions = sessionsRes.rows[0];
+    const recentActivity = recentActivityRes.rows;
+    const favoriteGenreResult = favoriteGenreRes.rows;
 
     res.json({
       stats: {

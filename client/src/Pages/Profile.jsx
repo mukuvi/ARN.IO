@@ -69,14 +69,18 @@ export default function Profile() {
 
   async function loadProfile() {
     try {
-      const [meRes, statsRes] = await Promise.all([api.getMe(), api.getStats()]);
+      const meRes = await api.getMe();
       if (meRes.token) localStorage.setItem("arn_token", meRes.token);
       setUser(meRes.user);
-      setStats(statsRes.stats);
       setEditName(meRes.user.name);
       setEditBio(meRes.user.bio || "");
       setEditPic(meRes.user.profilePic || "");
       localStorage.setItem("arn_user", JSON.stringify(meRes.user));
+      setLoading(false);
+      api
+        .getStats()
+        .then((statsRes) => setStats(statsRes.stats))
+        .catch((statsError) => console.error("Stats load error:", statsError));
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) {
         // api.js clears the stale session and sends the user to /login.
@@ -87,7 +91,6 @@ export default function Profile() {
       } catch {
         setUser(null);
       }
-    } finally {
       setLoading(false);
     }
   }

@@ -8,6 +8,11 @@ import {
   ChatSkeleton,
   Skeleton,
 } from "../Components/Skeleton";
+import FormattedBookText from "../Components/FormattedBookText";
+import {
+  cleanSummaryMarkdown,
+  looksLikeMarkdown,
+} from "../lib/formatContent";
 import * as api from "../api";
 
 export default function Dashboard() {
@@ -74,14 +79,22 @@ export default function Dashboard() {
 
   async function loadData() {
     try {
-      const [meRes, booksRes, progRes, statsRes] = await Promise.all([api.getMe(), api.getBooks(), api.getProgress(), api.getStats()]);
+      const [meRes, booksRes, progRes] = await Promise.all([
+        api.getMe(),
+        api.getBooks(),
+        api.getProgress(),
+      ]);
       if (meRes.token) localStorage.setItem("arn_token", meRes.token);
       setUser(meRes.user);
       setBooks(booksRes.books);
       setProgress(progRes.progress);
-      setStats(statsRes.stats);
       if (progRes.streak) setStreak(progRes.streak);
       localStorage.setItem("arn_user", JSON.stringify(meRes.user));
+      setLoading(false);
+      api
+        .getStats()
+        .then((statsRes) => setStats(statsRes.stats))
+        .catch((statsError) => console.error("Stats load error:", statsError));
     } catch (err) {
       if (err?.status === 401 || err?.status === 403) {
         // api.js clears the stale session and sends the user to /login.
@@ -94,9 +107,20 @@ export default function Dashboard() {
       } catch {
         setUser(null);
       }
-    } finally {
       setLoading(false);
     }
+  }
+
+  function applyProgressUpdate(res) {
+    if (res?.progress) {
+      setProgress((prev) => [
+        res.progress,
+        ...prev.filter(
+          (item) => Number(item.book_id) !== Number(res.progress.book_id),
+        ),
+      ]);
+    }
+    if (res?.streak) setStreak(res.streak);
   }
 
   async function openBook(book) {
@@ -107,26 +131,34 @@ export default function Dashboard() {
     setReadingMode("summary");
     setFullText(null);
     if (bookFileUrl) { URL.revokeObjectURL(bookFileUrl); setBookFileUrl(null); }
+    const prog = progress.find((p) => p.book_id === book.id);
+    const chapNum = prog?.current_chapter || 1;
     try {
-      const res = await api.getBook(book.id);
+      const [res, chapRes, notesRes, chatRes] = await Promise.all([
+        api.getBook(book.id),
+        api.getChapter(book.id, chapNum),
+        api.getBookNotes(book.id).catch(() => ({ notes: [] })),
+        api.getAiHistory(book.id).catch(() => ({ chats: [] })),
+      ]);
       const chapterList = res.chapters || [];
       setChapters(chapterList);
-      const prog = progress.find((p) => p.book_id === book.id);
-      const chapNum = prog?.current_chapter || 1;
-      const chapRes = await api.getChapter(book.id, chapNum);
       setCurrentChapter(chapRes.chapter);
-      const [notesRes, chatRes] = await Promise.all([api.getBookNotes(book.id), api.getAiHistory(book.id)]);
       setNotes(notesRes.notes || []);
       setChatMessages(chatRes.chats || []);
+      setChapterLoading(false);
+
       const totalChapters = chapterList.length || Number(book.total_chapters) || 1;
       const pct = prog?.progress_percent ?? Math.round((chapNum / totalChapters) * 100);
-      await api.updateProgress(book.id, { currentChapter: chapNum, progressPercent: pct });
-      const progRes = await api.getProgress();
-      setProgress(progRes.progress);
-      if (progRes.streak) setStreak(progRes.streak);
+      api
+        .updateProgress(book.id, { currentChapter: chapNum, progressPercent: pct })
+        .then(applyProgressUpdate)
+        .catch((err) => console.error("Progress update error:", err));
+
+      if (chapNum < totalChapters) {
+        api.getChapter(book.id, chapNum + 1).catch(() => {});
+      }
     } catch (e) {
       console.error(e);
-    } finally {
       setChapterLoading(false);
     }
   }
@@ -137,15 +169,19 @@ export default function Dashboard() {
     try {
       const res = await api.getChapter(selectedBook.id, num);
       setCurrentChapter(res.chapter);
+      setChapterLoading(false);
       const totalChapters = chapters.length || Number(selectedBook.total_chapters) || 1;
       const pct = Math.round((num / totalChapters) * 100);
-      await api.updateProgress(selectedBook.id, { currentChapter: num, progressPercent: Math.min(pct, 100) });
-      const progRes = await api.getProgress();
-      setProgress(progRes.progress);
-      if (progRes.streak) setStreak(progRes.streak);
+      api
+        .updateProgress(selectedBook.id, { currentChapter: num, progressPercent: Math.min(pct, 100) })
+        .then(applyProgressUpdate)
+        .catch((err) => console.error("Progress update error:", err));
+
+      if (num < totalChapters) {
+        api.getChapter(selectedBook.id, num + 1).catch(() => {});
+      }
     } catch (e) {
       console.error(e);
-    } finally {
       setChapterLoading(false);
     }
   }
@@ -169,10 +205,14 @@ export default function Dashboard() {
   async function saveNote() {
     if (!noteInput.trim() || !selectedBook) return;
     try {
-      await api.createNote(selectedBook.id, currentChapter?.chapter_number, noteInput.trim(), "note");
+      const res = await api.createNote(selectedBook.id, currentChapter?.chapter_number, noteInput.trim(), "note");
       setNoteInput("");
-      const res = await api.getBookNotes(selectedBook.id);
-      setNotes(res.notes || []);
+      if (res.note) {
+        setNotes((prev) => [res.note, ...prev]);
+      } else {
+        const notesRes = await api.getBookNotes(selectedBook.id);
+        setNotes(notesRes.notes || []);
+      }
     } catch (e) {
       console.error(e);
     }
@@ -550,11 +590,17 @@ export default function Dashboard() {
                               <div className="flex items-center gap-2 mb-1">
                                 <span className="px-2 py-0.5 bg-orange-100 text-orange-600 text-xs font-medium rounded-full">Summary</span>
                               </div>
-                              <h3 className="text-xl sm:text-2xl font-bold text-gray-900 mb-2">{currentChapter.title}</h3>
+                              <h3 className="text-xl sm:text-2xl font-bold text-gray-900 mb-2">{cleanSummaryMarkdown(currentChapter.title)}</h3>
                               <div className="h-px bg-gray-200 mb-6 sm:mb-8"></div>
-                              <div className="prose prose-sm max-w-none text-gray-700 leading-relaxed prose-headings:text-gray-800 prose-p:my-2 prose-ul:my-2 prose-li:my-0.5 prose-strong:text-gray-800">
-                                <ReactMarkdown>{currentChapter.content}</ReactMarkdown>
-                              </div>
+                              {looksLikeMarkdown(currentChapter.content) ? (
+                                <div className="prose prose-sm sm:prose-base max-w-none text-gray-700 leading-8 prose-headings:border-b prose-headings:border-gray-100 prose-headings:pb-2 prose-headings:font-bold prose-headings:text-gray-900 prose-h2:text-xl prose-h2:mt-7 prose-h2:mb-3 prose-h3:text-lg prose-h3:mt-6 prose-h3:mb-3 prose-p:my-3 prose-ul:my-3 prose-ol:my-3 prose-li:my-1.5 prose-strong:font-bold prose-strong:text-gray-900 prose-a:text-orange-600">
+                                  <ReactMarkdown>{cleanSummaryMarkdown(currentChapter.content)}</ReactMarkdown>
+                                </div>
+                              ) : (
+                                <div className="mx-auto max-w-3xl rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-8">
+                                  <FormattedBookText text={currentChapter.content} />
+                                </div>
+                              )}
                               <div className="flex items-center justify-between mt-8 sm:mt-12 pt-6 border-t border-gray-200">
                                 <button
                                   onClick={() => goToChapter(currentChapter.chapter_number - 1)}
@@ -626,8 +672,8 @@ export default function Dashboard() {
                               <h3 className="text-xl sm:text-2xl font-bold text-gray-900 mb-2">{selectedBook?.title}</h3>
                               <p className="text-sm text-gray-500 mb-1">by {selectedBook?.author}</p>
                               <div className="h-px bg-gray-200 mb-6 sm:mb-8"></div>
-                              <div className="text-gray-700 leading-relaxed text-sm sm:text-[15px] whitespace-pre-line">
-                                {fullText}
+                              <div className="mx-auto max-w-3xl rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:p-8">
+                                <FormattedBookText text={fullText} />
                               </div>
                             </div>
                           </div>
@@ -672,8 +718,8 @@ export default function Dashboard() {
                               : "bg-white border border-gray-200 text-gray-700 rounded-bl-sm"
                           }`}>
                             {m.role === "assistant" ? (
-                              <div className="prose prose-sm max-w-none prose-headings:text-gray-800 prose-headings:font-semibold prose-headings:mt-3 prose-headings:mb-2 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-gray-800 prose-a:text-orange-500">
-                                <ReactMarkdown>{m.message}</ReactMarkdown>
+                              <div className="prose prose-sm sm:prose-base max-w-none text-gray-700 leading-7 prose-headings:font-bold prose-headings:text-gray-900 prose-headings:mt-5 prose-headings:mb-2 prose-p:my-2.5 prose-ul:my-2.5 prose-ol:my-2.5 prose-li:my-1 prose-strong:font-bold prose-strong:text-gray-900 prose-a:text-orange-600">
+                                <ReactMarkdown>{cleanSummaryMarkdown(m.message)}</ReactMarkdown>
                               </div>
                             ) : (
                               <div className="whitespace-pre-line">{m.message}</div>
@@ -859,8 +905,8 @@ export default function Dashboard() {
                     </button>
                   </div>
                   {suggestions ? (
-                    <div className="prose prose-sm max-w-none text-gray-700 prose-headings:text-gray-800 prose-headings:font-semibold prose-headings:mt-3 prose-headings:mb-2 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5 prose-li:my-0.5 prose-strong:text-gray-800">
-                      <ReactMarkdown>{suggestions}</ReactMarkdown>
+                    <div className="prose prose-sm sm:prose-base max-w-none text-gray-700 leading-8 prose-headings:border-b prose-headings:border-gray-100 prose-headings:pb-2 prose-headings:font-bold prose-headings:text-gray-900 prose-headings:mt-6 prose-headings:mb-3 prose-p:my-3 prose-ul:my-3 prose-ol:my-3 prose-li:my-1.5 prose-strong:font-bold prose-strong:text-gray-900">
+                      <ReactMarkdown>{cleanSummaryMarkdown(suggestions)}</ReactMarkdown>
                     </div>
                   ) : (
                     <p className="text-sm text-gray-400">Click the button to get personalized book suggestions based on your reading history</p>

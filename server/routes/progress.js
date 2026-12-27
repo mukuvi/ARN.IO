@@ -7,19 +7,18 @@ const router = express.Router();
 // Get all progress for user
 router.get("/", authenticateToken, async (req, res) => {
   try {
-    const progress = (await pool.query(`
-      SELECT rp.*, b.title, b.author, b.cover_url, b.pages, b.genre, b.rating,
-             (SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id) as total_chapters
-      FROM reading_progress rp
-      JOIN books b ON b.id = rp.book_id
-      WHERE rp.user_id = $1
-      ORDER BY rp.last_read DESC
-    `, [req.user.id])).rows;
-
-    // Calculate real streak for user
-    const streak = await calculateStreak(req.user.id);
-    
-    res.json({ progress, streak });
+    const [progressRes, streak] = await Promise.all([
+      pool.query(`
+        SELECT rp.*, b.title, b.author, b.cover_url, b.pages, b.genre, b.rating,
+               (SELECT COUNT(*) FROM chapters c WHERE c.book_id = b.id) as total_chapters
+        FROM reading_progress rp
+        JOIN books b ON b.id = rp.book_id
+        WHERE rp.user_id = $1
+        ORDER BY rp.last_read DESC
+      `, [req.user.id]),
+      calculateStreak(req.user.id),
+    ]);
+    res.json({ progress: progressRes.rows, streak });
   } catch (e) {
     console.error("Get progress:", e);
     res.status(500).json({ error: "Failed to fetch progress" });

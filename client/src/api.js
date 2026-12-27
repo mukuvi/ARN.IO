@@ -88,14 +88,17 @@ export function clearApiCache() {
   }
 }
 
+function matchesPrefix(path, prefixes) {
+  return prefixes.some(
+    (prefix) =>
+      path === prefix ||
+      path.startsWith(`${prefix}/`) ||
+      path.startsWith(`${prefix}?`),
+  );
+}
+
 function invalidateCache(prefixes) {
-  const matches = (path) =>
-    prefixes.some(
-      (prefix) =>
-        path === prefix ||
-        path.startsWith(`${prefix}/`) ||
-        path.startsWith(`${prefix}?`),
-    );
+  const matches = (path) => matchesPrefix(path, prefixes);
 
   for (const key of Array.from(memoryCache.keys())) {
     if (matches(key)) memoryCache.delete(key);
@@ -112,6 +115,31 @@ function invalidateCache(prefixes) {
       if (matches(path)) keys.push(key);
     }
     keys.forEach((key) => storage.removeItem(key));
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function markCacheStale(prefixes) {
+  const matches = (path) => matchesPrefix(path, prefixes);
+
+  for (const [key, entry] of memoryCache.entries()) {
+    if (matches(key)) memoryCache.set(key, { ...entry, ts: 0 });
+  }
+
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key?.startsWith(CACHE_PREFIX)) continue;
+      const path = key.slice(CACHE_PREFIX.length);
+      if (!matches(path)) continue;
+      const raw = storage.getItem(key);
+      if (!raw) continue;
+      const entry = JSON.parse(raw);
+      storage.setItem(key, JSON.stringify({ ...entry, ts: 0 }));
+    }
   } catch {
     // Ignore storage access errors.
   }
@@ -420,12 +448,33 @@ export async function updateProgress(bookId, data) {
     method: "PUT",
     body: JSON.stringify(data),
   });
-  invalidateCache(["/progress", "/auth/stats"]);
+
+  const cached = getCached("/progress");
+  if (cached && res.progress) {
+    const rest = (cached.progress || []).filter(
+      (item) => Number(item.book_id) !== Number(bookId),
+    );
+    writeCacheEntry("/progress", {
+      ...cached,
+      progress: [res.progress, ...rest],
+      streak: res.streak || cached.streak,
+    });
+  }
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 export async function removeFromList(bookId) {
   const res = await request(`/progress/${bookId}`, { method: "DELETE" });
-  invalidateCache(["/progress", "/auth/stats"]);
+  const cached = getCached("/progress");
+  if (cached) {
+    writeCacheEntry("/progress", {
+      ...cached,
+      progress: (cached.progress || []).filter(
+        (item) => Number(item.book_id) !== Number(bookId),
+      ),
+    });
+  }
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 
@@ -434,13 +483,24 @@ export async function createNote(bookId, chapterNumber, content, noteType) {
     method: "POST",
     body: JSON.stringify({ bookId, chapterNumber, content, noteType }),
   });
-  invalidateCache(["/notes", "/auth/stats"]);
+  if (res.note) {
+    const notesPath = `/notes/book/${bookId}`;
+    const cached = getCached(notesPath);
+    if (cached) {
+      writeCacheEntry(notesPath, {
+        ...cached,
+        notes: [res.note, ...(cached.notes || [])],
+      });
+    }
+  }
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 export const getBookNotes = (bookId) => request(`/notes/book/${bookId}`);
 export async function deleteNote(id) {
   const res = await request(`/notes/${id}`, { method: "DELETE" });
-  invalidateCache(["/notes", "/auth/stats"]);
+  invalidateCache(["/notes"]);
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 
@@ -449,7 +509,21 @@ export async function aiChat(bookId, message) {
     method: "POST",
     body: JSON.stringify({ bookId, message }),
   });
-  invalidateCache(["/ai", "/auth/stats"]);
+  if (bookId) {
+    const historyPath = `/ai/history/${bookId}`;
+    const cached = getCached(historyPath);
+    if (cached) {
+      writeCacheEntry(historyPath, {
+        ...cached,
+        chats: [
+          ...(cached.chats || []),
+          { role: "user", message },
+          { role: "assistant", message: res.reply },
+        ],
+      });
+    }
+  }
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 export const getAiHistory = (bookId) => request(`/ai/history/${bookId}`);

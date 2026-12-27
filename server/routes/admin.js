@@ -10,23 +10,48 @@ router.use(authenticateToken, requireAdmin);
 
 router.get("/stats", async (req, res) => {
   try {
-    const totalUsers = (await pool.query("SELECT COUNT(*) as count FROM users")).rows[0].count;
-    const totalBooks = (await pool.query("SELECT COUNT(*) as count FROM books")).rows[0].count;
-    const totalChapters = (await pool.query("SELECT COUNT(*) as count FROM chapters")).rows[0].count;
-    const totalNotes = (await pool.query("SELECT COUNT(*) as count FROM notes")).rows[0].count;
-    const totalChats = (await pool.query("SELECT COUNT(*) as count FROM ai_chats")).rows[0].count;
-    const totalAdmins = (await pool.query("SELECT COUNT(*) as count FROM users WHERE role='admin'")).rows[0].count;
-    const activeReaders = (await pool.query("SELECT COUNT(DISTINCT user_id) as count FROM reading_progress")).rows[0].count;
-    const blacklistedUsers = (await pool.query("SELECT COUNT(*) as count FROM users WHERE blacklisted = true")).rows[0].count;
+    const [
+      totalUsersRes,
+      totalBooksRes,
+      totalChaptersRes,
+      totalNotesRes,
+      totalChatsRes,
+      totalAdminsRes,
+      activeReadersRes,
+      blacklistedUsersRes,
+      recentUsersRes,
+      popularBooksRes,
+    ] = await Promise.all([
+      pool.query("SELECT COUNT(*) as count FROM users"),
+      pool.query("SELECT COUNT(*) as count FROM books"),
+      pool.query("SELECT COUNT(*) as count FROM chapters"),
+      pool.query("SELECT COUNT(*) as count FROM notes"),
+      pool.query("SELECT COUNT(*) as count FROM ai_chats"),
+      pool.query("SELECT COUNT(*) as count FROM users WHERE role='admin'"),
+      pool.query("SELECT COUNT(DISTINCT user_id) as count FROM reading_progress"),
+      pool.query("SELECT COUNT(*) as count FROM users WHERE blacklisted = true"),
+      pool.query("SELECT id,name,email,role,created_at FROM users ORDER BY created_at DESC LIMIT 5"),
+      pool.query(`
+        SELECT b.title, b.author, COUNT(rp.id) as readers
+        FROM books b LEFT JOIN reading_progress rp ON rp.book_id = b.id
+        GROUP BY b.id, b.title, b.author ORDER BY readers DESC LIMIT 5
+      `),
+    ]);
 
-    const recentUsers = (await pool.query("SELECT id,name,email,role,created_at FROM users ORDER BY created_at DESC LIMIT 5")).rows;
-    const popularBooks = (await pool.query(`
-      SELECT b.title, b.author, COUNT(rp.id) as readers 
-      FROM books b LEFT JOIN reading_progress rp ON rp.book_id = b.id 
-      GROUP BY b.id, b.title, b.author ORDER BY readers DESC LIMIT 5
-    `)).rows;
-
-    res.json({ stats: { totalUsers: parseInt(totalUsers), totalBooks: parseInt(totalBooks), totalChapters: parseInt(totalChapters), totalNotes: parseInt(totalNotes), totalChats: parseInt(totalChats), totalAdmins: parseInt(totalAdmins), activeReaders: parseInt(activeReaders), blacklistedUsers: parseInt(blacklistedUsers), recentUsers, popularBooks } });
+    res.json({
+      stats: {
+        totalUsers: parseInt(totalUsersRes.rows[0].count),
+        totalBooks: parseInt(totalBooksRes.rows[0].count),
+        totalChapters: parseInt(totalChaptersRes.rows[0].count),
+        totalNotes: parseInt(totalNotesRes.rows[0].count),
+        totalChats: parseInt(totalChatsRes.rows[0].count),
+        totalAdmins: parseInt(totalAdminsRes.rows[0].count),
+        activeReaders: parseInt(activeReadersRes.rows[0].count),
+        blacklistedUsers: parseInt(blacklistedUsersRes.rows[0].count),
+        recentUsers: recentUsersRes.rows,
+        popularBooks: popularBooksRes.rows,
+      },
+    });
   } catch (e) {
     console.error("Admin stats:", e);
     res.status(500).json({ error: "Failed to get admin stats" });

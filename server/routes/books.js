@@ -15,6 +15,12 @@ import {
   putObject,
   deleteObject,
 } from "../storage.js";
+import {
+  cleanExtractedText,
+  extractTextForSummary,
+  formatFallbackChapterContent,
+  formatSummaryMarkdown,
+} from "../textUtils.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -471,9 +477,8 @@ async function summarizeIntoChapters(text, title, author) {
     return basicChapterGrouping(text);
   }
 
-  // Truncate text for the AI context window (Groq supports ~128k tokens for llama-3.3-70b)
-  // Send up to ~30k chars for summarization to stay well within limits
-  const truncatedText = text.slice(0, 30000);
+  // Truncate text for the AI context window, keeping the beginning and end.
+  const truncatedText = extractTextForSummary(text, 100000);
   const wordCount = text.split(/\s+/).length;
   const chapterCount = Math.max(3, Math.min(15, Math.ceil(wordCount / 3000)));
 
@@ -483,22 +488,32 @@ Book: "${title}" by ${author || "Unknown"}
 Total words: ~${wordCount}
 
 INSTRUCTIONS:
-- SKIP any table of contents, index, bibliography, acknowledgments, copyright notices, or front/back matter - do NOT summarize those
-- Focus ONLY on the actual substantive content: the core ideas, arguments, narrative sections, and meaningful information
-- Divide that real content into ${chapterCount} logical chapters based on topic flow, themes, or narrative structure
-- For each chapter, provide a clear title and a detailed summary (200-400 words)
-- Summaries should capture the important information: key insights, arguments, data, characters, events, concepts, and takeaways
-- Make summaries comprehensive enough that a reader gets the essential knowledge from each section
+- SKIP any table of contents, index, bibliography, acknowledgments, copyright notices, dedications, cover text, page headers/footers, or other front/back matter. Do NOT summarize or mention those.
+- Focus ONLY on the actual substantive content: the core ideas, arguments, narrative sections, and meaningful information.
+- Divide that real content into ${chapterCount} logical chapters based on topic flow, themes, or narrative structure.
+- For each chapter, provide a clear title and a detailed summary (180-320 words).
+- Summaries should capture the important information: key insights, arguments, data, characters, events, concepts, and takeaways.
+- Do not add filler, introductions, disclaimers, or repetitive conclusions.
+- Make summaries comprehensive enough that a reader gets the essential knowledge from each section.
+
+FORMATTING RULES:
+- Write in clean Markdown.
+- Use short paragraphs separated by blank lines.
+- Bold key terms and important takeaways using **bold**.
+- Use bullet lists starting with "- " for key points and lists.
+- Use ### Subheadings only when they improve readability.
+- Never use em dashes or en dashes. Use commas, periods, or short hyphens instead.
+- Keep the formatting consistent and easy to read.
 
 RESPOND IN EXACTLY THIS JSON FORMAT (no extra text):
 [
-  {"title": "Chapter Title Here", "summary": "Detailed summary of this chapter's content..."},
-  {"title": "Another Chapter Title", "summary": "Detailed summary..."}
+  {"title": "Chapter Title Here", "summary": "Markdown-formatted summary..."},
+  {"title": "Another Chapter Title", "summary": "Markdown-formatted summary..."}
 ]
 
 --- BOOK TEXT ---
 ${truncatedText}
-${text.length > 30000 ? "\n[... text continues beyond this excerpt ...]" : ""}`;
+${text.length > truncatedText.length ? "\n[... text continues beyond this excerpt ...]" : ""}`;
 
   try {
     const response = await fetch(
@@ -545,8 +560,10 @@ ${text.length > 30000 ? "\n[... text continues beyond this excerpt ...]" : ""}`;
       return basicChapterGrouping(text);
 
     return chapters.map((ch, i) => ({
-      title: ch.title || `Chapter ${i + 1}`,
-      content: ch.summary || ch.content || "Summary not available.",
+      title: formatSummaryMarkdown(ch.title || `Chapter ${i + 1}`),
+      content: formatSummaryMarkdown(
+        ch.summary || ch.content || "Summary not available.",
+      ),
     }));
   } catch (e) {
     console.error("AI summarization failed:", e.message);
@@ -570,7 +587,7 @@ function basicChapterGrouping(text) {
     if (currentWords > 0 && currentWords + paraWords > TARGET_WORDS) {
       chapters.push({
         title: `Chapter ${chapters.length + 1}`,
-        content: currentContent.trim(),
+        content: formatFallbackChapterContent(currentContent),
       });
       currentContent = para;
       currentWords = paraWords;
@@ -582,12 +599,17 @@ function basicChapterGrouping(text) {
   if (currentContent.trim()) {
     chapters.push({
       title: `Chapter ${chapters.length + 1}`,
-      content: currentContent.trim(),
+      content: formatFallbackChapterContent(currentContent),
     });
   }
   return chapters.length > 0
     ? chapters
-    : [{ title: "Full Text", content: text.trim() }];
+    : [
+        {
+          title: "Full Text",
+          content: formatFallbackChapterContent(text),
+        },
+      ];
 }
 
 router.post(
@@ -677,7 +699,7 @@ router.post(
           .trim();
       }
 
-      content = content.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+      content = cleanExtractedText(content);
 
       const wordCount = content.split(/\s+/).length;
       const estimatedPages = Math.max(1, Math.round(wordCount / 250));
