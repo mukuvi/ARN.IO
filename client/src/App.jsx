@@ -6,16 +6,19 @@ import Dashboard from "./Pages/Dashboard";
 import Profile from "./Pages/Profile";
 import Admin from "./Pages/Admin";
 import NotFound from "./Pages/NotFound";
+import { ToastProvider } from "./Components/Toast";
 
 export default function App() {
   return (
-    <Routes>
-      <Route path="/" element={<Home />} />
-      <Route path="/login" element={<Authenticate />} />
-      <Route path="/dashboard" element={<Dashboard />} />
-      <Route path="/profile" element={<Profile />} />
-      <Route path="/mukuvi" element={<Admin />} />
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+    <ToastProvider>
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/login" element={<Authenticate />} />
+        <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/profile" element={<Profile />} />
+        <Route path="/mukuvi" element={<Admin />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </ToastProvider>
   );
 }

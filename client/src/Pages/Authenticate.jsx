@@ -42,7 +42,11 @@ export default function Authenticate() {
   return (
     <div className="min-h-screen bg-white flex items-center justify-center px-4">
       <div className="w-full max-w-md">
-        <Link to="/" className="block text-center mb-8">
+        <Link
+          to="/"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          className="block text-center mb-8"
+        >
           <span className="text-2xl font-bold text-orange-500">ARN.IO</span>
         </Link>
 

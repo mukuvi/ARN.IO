@@ -16,7 +16,16 @@ export default function Header({ user }) {
 
   return (
     <header className="h-16 bg-white border-b border-gray-200 flex items-center justify-between px-4 sm:px-6 sticky top-0 z-50">
-      <Link to="/" className="text-xl font-bold text-orange-500 tracking-tight">
+      <Link
+        to="/"
+        onClick={() => {
+          if (location.pathname === "/") {
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }
+          setMenuOpen(false);
+        }}
+        className="text-xl font-bold text-orange-500 tracking-tight"
+      >
         ARN.IO
       </Link>
 
