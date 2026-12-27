@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /profile
+Disallow: /mukuvi
+Disallow: /api/
+
+Sitemap: https://arnio.mukuvi.tech/sitemap.xml
+Host: https://arnio.mukuvi.tech

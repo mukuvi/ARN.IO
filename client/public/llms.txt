@@ -1,0 +1,43 @@
+# ARN.IO
+
+> ARN.IO (also searched as ARNIO, ARN IO, or arnio.mukuvi.tech) is an AI-powered digital library and reading assistant. Users upload books and documents, read them in a clean browser reader, track progress and streaks, take notes, and chat with an AI assistant about the book they are reading.
+
+Canonical URL: https://arnio.mukuvi.tech/
+
+## What ARN.IO does
+
+- Upload and read books in PDF, DOCX, DOC, TXT, Markdown, HTML, RTF, and ODT formats.
+- Chapter-by-chapter summaries and clean reading views with automatic chapter detection.
+- AI reading assistant that answers questions about a specific book and remembers chat history per book.
+- Reading progress tracking, streaks, reading days, and completion statistics.
+- Notes and highlights tied to books and chapters.
+- Smart search across the user's library and online book discovery.
+- Automatic author and genre detection for uploaded books.
+- Personal library with cover images and book management.
+
+## Public pages
+
+- Home: https://arnio.mukuvi.tech/
+- Privacy Policy: https://arnio.mukuvi.tech/privacy
+- Terms of Service: https://arnio.mukuvi.tech/terms
+- Sign in: https://arnio.mukuvi.tech/login
+
+## App pages
+
+- Dashboard and library: https://arnio.mukuvi.tech/dashboard
+- Profile and AI settings: https://arnio.mukuvi.tech/profile
+- Admin panel: https://arnio.mukuvi.tech/mukuvi
+
+## Brand and search names
+
+ARN.IO, ARNIO, ARN IO, ARN IO reading assistant, ARNIO digital library, arnio.mukuvi.tech, Read Smarter with ARN.IO.
+
+## Creator
+
+James Ngandu (Mukuvi), Kenya.
+Website: https://mukuvi.tech/
+GitHub: https://github.com/mukuvi
+
+## Sitemap
+
+https://arnio.mukuvi.tech/sitemap.xml
