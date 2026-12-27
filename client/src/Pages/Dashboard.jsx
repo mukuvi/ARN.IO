@@ -2,6 +2,12 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import Header from "../Components/Header";
+import {
+  DashboardSkeleton,
+  ChapterSkeleton,
+  ChatSkeleton,
+  Skeleton,
+} from "../Components/Skeleton";
 import * as api from "../api";
 
 export default function Dashboard() {
@@ -248,14 +254,7 @@ export default function Dashboard() {
   }
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-white flex items-center justify-center">
-        <div className="text-gray-500 flex items-center gap-3">
-          <svg className="animate-spin h-5 w-5" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>
-          Loading...
-        </div>
-      </div>
-    );
+    return <DashboardSkeleton />;
   }
 
   return (
@@ -364,22 +363,33 @@ export default function Dashboard() {
                 <p className="text-xs font-semibold text-gray-400 uppercase tracking-wide px-1 mb-2">
                   {searchLoading ? "Searching online..." : "Online Results"}
                 </p>
-                {onlineResults.map((b) => (
-                  <a
-                    key={b.googleId}
-                    href={b.previewLink || b.infoLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full flex items-center gap-3 p-2 rounded-lg text-left text-sm transition-all mb-1 hover:bg-white"
-                  >
-                    <img src={b.cover_url} alt="" className="w-8 h-12 rounded object-cover flex-shrink-0" />
-                    <div className="min-w-0">
-                      <p className="font-medium text-gray-900 truncate">{b.title}</p>
-                      <p className="text-xs text-gray-500 truncate">{b.author}</p>
-                      <p className="text-xs text-orange-500">Google Books</p>
+                {searchLoading &&
+                  [0, 1, 2].map((i) => (
+                    <div key={i} className="flex items-center gap-3 p-2 mb-1">
+                      <Skeleton className="h-12 w-8 flex-shrink-0 rounded" />
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <Skeleton className="h-3 w-4/5" />
+                        <Skeleton className="h-2.5 w-1/2" />
+                      </div>
                     </div>
-                  </a>
-                ))}
+                  ))}
+                {!searchLoading &&
+                  onlineResults.map((b) => (
+                    <a
+                      key={b.googleId}
+                      href={b.previewLink || b.infoLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full flex items-center gap-3 p-2 rounded-lg text-left text-sm transition-all mb-1 hover:bg-white"
+                    >
+                      <img src={b.cover_url} alt="" className="w-8 h-12 rounded object-cover flex-shrink-0" />
+                      <div className="min-w-0">
+                        <p className="font-medium text-gray-900 truncate">{b.title}</p>
+                        <p className="text-xs text-gray-500 truncate">{b.author}</p>
+                        <p className="text-xs text-orange-500">Google Books</p>
+                      </div>
+                    </a>
+                  ))}
                 {!searchLoading && onlineResults.length === 0 && (
                   <p className="text-xs text-gray-400 px-1">No online results found</p>
                 )}
@@ -522,10 +532,7 @@ export default function Dashboard() {
 
                         <div className="flex-1 overflow-y-auto bg-white">
                           {chapterLoading ? (
-                            <div className="flex items-center justify-center h-full text-gray-400">
-                              <svg className="animate-spin h-5 w-5 mr-2" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>
-                              Loading chapter...
-                            </div>
+                            <ChapterSkeleton />
                           ) : currentChapter ? (
                             <div className="max-w-3xl mx-auto px-4 sm:px-8 py-6 sm:py-10">
                               <div className="flex items-center gap-2 mb-1">
@@ -587,9 +594,8 @@ export default function Dashboard() {
                         )}
                         <div className="flex-1 overflow-hidden">
                         {fullTextLoading ? (
-                          <div className="flex items-center justify-center h-64 text-gray-400">
-                            <svg className="animate-spin h-5 w-5 mr-2" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" fill="none"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>
-                            Loading book...
+                          <div className="h-full overflow-y-auto">
+                            <ChapterSkeleton />
                           </div>
                         ) : bookFileUrl ? (
                           /* Display actual document (PDF with images, formatting) */
@@ -663,17 +669,7 @@ export default function Dashboard() {
                           </div>
                         </div>
                       ))}
-                      {chatLoading && (
-                        <div className="flex justify-start">
-                          <div className="bg-white border border-gray-200 px-4 py-3 rounded-2xl rounded-bl-sm">
-                            <div className="flex gap-1">
-                              <span className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: "0ms" }}></span>
-                              <span className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: "150ms" }}></span>
-                              <span className="w-2 h-2 bg-gray-300 rounded-full animate-bounce" style={{ animationDelay: "300ms" }}></span>
-                            </div>
-                          </div>
-                        </div>
-                      )}
+                      {chatLoading && <ChatSkeleton />}
                       <div ref={chatEndRef} />
                     </div>
                     <div className="p-3 sm:p-4 border-t border-gray-200 bg-white">

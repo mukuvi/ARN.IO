@@ -39,15 +39,6 @@ export function ToastProvider({ children }) {
               transition={{ duration: 0.25, ease: "easeOut" }}
               className="pointer-events-auto flex w-full items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-3 text-left text-sm text-gray-700 shadow-lg shadow-gray-900/5"
             >
-              <span
-                className={`h-2 w-2 flex-shrink-0 rounded-full ${
-                  toast.type === "error"
-                    ? "bg-red-500"
-                    : toast.type === "info"
-                      ? "bg-gray-400"
-                      : "bg-orange-500"
-                }`}
-              />
               <span className="flex-1">{toast.message}</span>
             </motion.button>
           ))}
