@@ -147,6 +147,43 @@ export default function Dashboard() {
     if (res?.streak) setStreak(res.streak);
   }
 
+  function isOwnedBook(book) {
+    return Number(book?.uploaded_by) === Number(user?.id);
+  }
+
+  async function handleDeleteBook(book) {
+    if (!book || !isOwnedBook(book)) return;
+    if (!confirm(`Delete "${book.title}"? This cannot be undone.`)) return;
+
+    try {
+      await api.deleteBook(book.id);
+      setBooks((prev) => prev.filter((item) => item.id !== book.id));
+      setProgress((prev) =>
+        prev.filter((item) => Number(item.book_id) !== Number(book.id)),
+      );
+      if (selectedBook?.id === book.id) {
+        setSelectedBook(null);
+        setChapters([]);
+        setCurrentChapter(null);
+        setNotes([]);
+        setChatMessages([]);
+        setFullText(null);
+        if (bookFileUrl) {
+          URL.revokeObjectURL(bookFileUrl);
+          setBookFileUrl(null);
+        }
+      }
+      api
+        .getStats()
+        .then((statsRes) => {
+          if (mountedRef.current) setStats(statsRes.stats);
+        })
+        .catch(() => {});
+    } catch (error) {
+      alert(error.message || "Could not delete this book.");
+    }
+  }
+
   async function openBook(book) {
     setSelectedBook(book);
     setTab("reading");
@@ -523,19 +560,16 @@ export default function Dashboard() {
                     <p className="font-medium text-gray-900 truncate">{b.title}</p>
                     <p className="text-xs text-gray-500 truncate">{b.author}</p>
                   </div>
-                  {b.uploaded_by === user?.id && (
+                  {isOwnedBook(b) && (
                     <button
+                      type="button"
                       title="Delete book"
-                      onClick={async (e) => {
+                      aria-label={`Delete ${b.title}`}
+                      onClick={(e) => {
                         e.stopPropagation();
-                        if (!confirm(`Delete "${b.title}"? This cannot be undone.`)) return;
-                        try {
-                          await api.deleteBook(b.id);
-                          if (selectedBook?.id === b.id) { setSelectedBook(null); setChapters([]); setCurrentChapter(null); }
-                          await loadData();
-                        } catch (err) { alert(err.message); }
+                        handleDeleteBook(b);
                       }}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50 transition-all flex-shrink-0"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-red-50 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
                     >
                       <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                     </button>
@@ -600,6 +634,18 @@ export default function Dashboard() {
                     <p className="text-xs sm:text-sm text-gray-500 truncate">by {selectedBook.author}</p>
                   </div>
                   <div className="text-sm text-gray-500 hidden sm:block">{selectedBook.genre}</div>
+                  {isOwnedBook(selectedBook) && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBook(selectedBook)}
+                      title="Delete uploaded book"
+                      aria-label={`Delete ${selectedBook.title}`}
+                      className="flex shrink-0 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50"
+                    >
+                      <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                      <span className="hidden sm:inline">Delete</span>
+                    </button>
+                  )}
                 </div>
                 <div className="flex px-4 sm:px-6 gap-1 overflow-x-auto">
                   {[

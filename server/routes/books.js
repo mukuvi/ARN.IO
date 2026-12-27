@@ -1009,31 +1009,35 @@ router.delete("/:id", authenticateToken, async (req, res) => {
       )
     ).rows[0];
     if (!book) return res.status(404).json({ error: "Book not found" });
-    if (book.uploaded_by !== req.user.id)
+    if (Number(book.uploaded_by) !== Number(req.user.id))
       return res
         .status(403)
         .json({ error: "You can only delete your own books" });
 
     if (book.file_path) {
-      if (isR2Key(book.file_path)) {
-        await deleteObject(book.file_path);
-      } else {
-        try {
+      try {
+        if (isR2Key(book.file_path)) {
+          await deleteObject(book.file_path);
+        } else {
           fs.unlinkSync(path.join(UPLOADS_DIR, book.file_path));
-        } catch {}
+        }
+      } catch (storageError) {
+        console.warn("Could not remove book file:", storageError?.message || storageError);
       }
     }
 
-    // Delete related data
-    await pool.query("DELETE FROM ai_chats WHERE book_id=$1", [req.params.id]);
-    await pool.query("DELETE FROM notes WHERE book_id=$1", [req.params.id]);
-    await pool.query("DELETE FROM reading_sessions WHERE book_id=$1", [
-      req.params.id,
+    // Delete related data, then the book itself.
+    await Promise.all([
+      pool.query("DELETE FROM ai_chats WHERE book_id=$1", [req.params.id]),
+      pool.query("DELETE FROM notes WHERE book_id=$1", [req.params.id]),
+      pool.query("DELETE FROM reading_sessions WHERE book_id=$1", [
+        req.params.id,
+      ]),
+      pool.query("DELETE FROM reading_progress WHERE book_id=$1", [
+        req.params.id,
+      ]),
+      pool.query("DELETE FROM chapters WHERE book_id=$1", [req.params.id]),
     ]);
-    await pool.query("DELETE FROM reading_progress WHERE book_id=$1", [
-      req.params.id,
-    ]);
-    await pool.query("DELETE FROM chapters WHERE book_id=$1", [req.params.id]);
     await pool.query("DELETE FROM books WHERE id=$1", [req.params.id]);
 
     res.json({ message: "Book deleted" });
