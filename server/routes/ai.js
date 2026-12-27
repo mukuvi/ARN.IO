@@ -276,8 +276,8 @@ router.post("/chat", authenticateToken, async (req, res) => {
     }
 
     // Save user message
-    await pool.query(
-      "INSERT INTO ai_chats (user_id, book_id, role, message) VALUES ($1,$2,$3,$4)",
+    const userMessageResult = await pool.query(
+      "INSERT INTO ai_chats (user_id, book_id, role, message) VALUES ($1,$2,$3,$4) RETURNING id",
       [req.user.id, bookId || null, "user", message]
     );
 
@@ -343,12 +343,17 @@ router.post("/chat", authenticateToken, async (req, res) => {
 
     reply = formatSummaryMarkdown(reply);
 
-    await pool.query(
-      "INSERT INTO ai_chats (user_id, book_id, role, message) VALUES ($1,$2,$3,$4)",
+    const assistantMessageResult = await pool.query(
+      "INSERT INTO ai_chats (user_id, book_id, role, message) VALUES ($1,$2,$3,$4) RETURNING id",
       [req.user.id, bookId || null, "assistant", reply]
     );
 
-    res.json({ reply, source });
+    res.json({
+      reply,
+      source,
+      userMessageId: userMessageResult.rows[0]?.id,
+      assistantMessageId: assistantMessageResult.rows[0]?.id,
+    });
   } catch (e) {
     console.error("AI chat:", e);
     res.status(500).json({ error: "AI chat failed" });
@@ -358,11 +363,28 @@ router.post("/chat", authenticateToken, async (req, res) => {
 // Get chat history
 router.get("/history/:bookId", authenticateToken, async (req, res) => {
   try {
-    const chats = (await pool.query("SELECT role, message, created_at FROM ai_chats WHERE user_id=$1 AND book_id=$2 ORDER BY created_at ASC", [req.user.id, req.params.bookId])).rows;
+    const chats = (await pool.query("SELECT id, role, message, created_at FROM ai_chats WHERE user_id=$1 AND book_id=$2 ORDER BY created_at ASC", [req.user.id, req.params.bookId])).rows;
     res.json({ chats });
   } catch (e) {
     console.error("Chat history:", e);
     res.status(500).json({ error: "Failed to fetch history" });
+  }
+});
+
+// Delete one chat message
+router.delete("/history/:bookId/messages/:messageId", authenticateToken, async (req, res) => {
+  try {
+    const result = await pool.query(
+      "DELETE FROM ai_chats WHERE id=$1 AND user_id=$2 AND book_id=$3",
+      [req.params.messageId, req.user.id, req.params.bookId],
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ error: "Message not found" });
+    }
+    res.json({ message: "Message deleted" });
+  } catch (e) {
+    console.error("Delete chat message:", e);
+    res.status(500).json({ error: "Failed to delete message" });
   }
 });
 

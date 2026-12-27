@@ -595,8 +595,18 @@ export async function aiChat(bookId, message) {
         ...cached,
         chats: [
           ...(cached.chats || []),
-          { role: "user", message },
-          { role: "assistant", message: res.reply },
+          {
+            id: res.userMessageId,
+            role: "user",
+            message,
+            created_at: new Date().toISOString(),
+          },
+          {
+            id: res.assistantMessageId,
+            role: "assistant",
+            message: res.reply,
+            created_at: new Date().toISOString(),
+          },
         ],
       });
     }
@@ -605,9 +615,27 @@ export async function aiChat(bookId, message) {
   return res;
 }
 export const getAiHistory = (bookId) => request(`/ai/history/${bookId}`);
+export async function deleteAiMessage(bookId, messageId) {
+  const res = await request(`/ai/history/${bookId}/messages/${messageId}`, {
+    method: "DELETE",
+  });
+  const historyPath = `/ai/history/${bookId}`;
+  const cached = getCached(historyPath);
+  if (cached) {
+    writeCacheEntry(historyPath, {
+      ...cached,
+      chats: (cached.chats || []).filter(
+        (item) => String(item.id) !== String(messageId),
+      ),
+    });
+  }
+  markCacheStale(["/auth/stats"]);
+  return res;
+}
 export async function clearAiHistory(bookId) {
   const res = await request(`/ai/history/${bookId}`, { method: "DELETE" });
-  invalidateCache(["/ai"]);
+  writeCacheEntry(`/ai/history/${bookId}`, { chats: [] });
+  markCacheStale(["/auth/stats"]);
   return res;
 }
 

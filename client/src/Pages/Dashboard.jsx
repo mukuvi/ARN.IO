@@ -56,6 +56,7 @@ export default function Dashboard() {
   const [chatMessages, setChatMessages] = useState([]);
   const [chatInput, setChatInput] = useState("");
   const [chatLoading, setChatLoading] = useState(false);
+  const [chatClearing, setChatClearing] = useState(false);
   const chatEndRef = useRef(null);
 
   const [notes, setNotes] = useState([]);
@@ -250,16 +251,57 @@ export default function Dashboard() {
   async function sendChat() {
     if (!chatInput.trim() || chatLoading) return;
     const msg = chatInput.trim();
+    const pendingId = `pending-${Date.now()}`;
     setChatInput("");
-    setChatMessages((prev) => [...prev, { role: "user", message: msg }]);
+    setChatMessages((prev) => [...prev, { id: pendingId, role: "user", message: msg }]);
     setChatLoading(true);
     try {
       const res = await api.aiChat(selectedBook?.id, msg);
-      setChatMessages((prev) => [...prev, { role: "assistant", message: res.reply }]);
+      setChatMessages((prev) => {
+        const updated = prev.map((item) =>
+          item.id === pendingId
+            ? { ...item, id: res.userMessageId ?? item.id }
+            : item,
+        );
+        return [
+          ...updated,
+          {
+            id: res.assistantMessageId ?? `assistant-${Date.now()}`,
+            role: "assistant",
+            message: res.reply,
+          },
+        ];
+      });
     } catch {
       setChatMessages((prev) => [...prev, { role: "assistant", message: "Sorry, something went wrong. Try again." }]);
     } finally {
       setChatLoading(false);
+    }
+  }
+
+  async function clearChat() {
+    if (!selectedBook || chatClearing) return;
+    if (!confirm(`Delete all chat messages for "${selectedBook.title}"? This cannot be undone.`)) return;
+    setChatClearing(true);
+    try {
+      await api.clearAiHistory(selectedBook.id);
+      setChatMessages([]);
+    } catch (e) {
+      alert(e.message || "Could not clear chat history.");
+    } finally {
+      setChatClearing(false);
+    }
+  }
+
+  async function removeChatMessage(message) {
+    if (!selectedBook || !message?.id) return;
+    if (String(message.id).startsWith("pending-")) return;
+    if (!confirm("Delete this message?")) return;
+    try {
+      await api.deleteAiMessage(selectedBook.id, message.id);
+      setChatMessages((prev) => prev.filter((item) => item.id !== message.id));
+    } catch (e) {
+      alert(e.message || "Could not delete this message.");
     }
   }
 
@@ -875,6 +917,21 @@ export default function Dashboard() {
 
                 {tab === "chat" && (
                   <div className="h-full flex flex-col bg-gray-50">
+                    <div className="flex items-center justify-between gap-3 border-b border-gray-200 bg-white px-4 py-2.5 sm:px-6">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-gray-400">
+                        Chat history
+                      </span>
+                      {chatMessages.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={clearChat}
+                          disabled={chatClearing}
+                          className="rounded-lg border border-red-200 px-2.5 py-1.5 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50"
+                        >
+                          {chatClearing ? "Clearing..." : "Clear chat"}
+                        </button>
+                      )}
+                    </div>
                     <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
                       {chatMessages.length === 0 && (
                         <div className="text-center text-gray-400 py-8 sm:py-12">
@@ -894,7 +951,18 @@ export default function Dashboard() {
                         </div>
                       )}
                       {chatMessages.map((m, i) => (
-                        <div key={i} className={`flex ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                        <div key={m.id || i} className={`group flex items-start gap-2 ${m.role === "user" ? "justify-end" : "justify-start"}`}>
+                          {m.role === "user" && m.id && !String(m.id).startsWith("pending-") && (
+                            <button
+                              type="button"
+                              onClick={() => removeChatMessage(m)}
+                              title="Delete message"
+                              aria-label="Delete message"
+                              className="mt-2 shrink-0 rounded-lg p-1.5 text-gray-300 opacity-100 transition-colors hover:bg-red-50 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                            </button>
+                          )}
                           <div className={`max-w-[90%] sm:max-w-[80%] px-4 py-3 rounded-2xl text-sm leading-relaxed ${
                             m.role === "user"
                               ? "bg-orange-500 text-white rounded-br-sm"
@@ -905,9 +973,20 @@ export default function Dashboard() {
                                 <ReactMarkdown>{cleanSummaryMarkdown(m.message)}</ReactMarkdown>
                               </div>
                             ) : (
-                              <div className="whitespace-pre-line">{m.message}</div>
+                              <div className="whitespace-pre-line break-words">{m.message}</div>
                             )}
                           </div>
+                          {m.role === "assistant" && m.id && (
+                            <button
+                              type="button"
+                              onClick={() => removeChatMessage(m)}
+                              title="Delete message"
+                              aria-label="Delete message"
+                              className="mt-2 shrink-0 rounded-lg p-1.5 text-gray-300 opacity-100 transition-colors hover:bg-red-50 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"
+                            >
+                              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                            </button>
+                          )}
                         </div>
                       ))}
                       {chatLoading && <ChatSkeleton />}
