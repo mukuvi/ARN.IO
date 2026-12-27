@@ -367,29 +367,107 @@ async function createUpload(file) {
   return data;
 }
 
-export async function uploadDocument({ title, author, genre, content, file }) {
+async function putFileToStorage(uploadUrl, file) {
+  let put;
+  try {
+    put = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: {
+        "Content-Type": file.type || "application/octet-stream",
+      },
+      body: file,
+    });
+  } catch {
+    throw new ApiError(
+      "The file could not be uploaded. Check your connection and try again.",
+    );
+  }
+  if (!put.ok) {
+    throw new ApiError(
+      "The file could not be uploaded. Please try again.",
+      put.status,
+    );
+  }
+}
+
+export async function prepareUpload(file) {
+  const upload = await createUpload(file);
+  if (!upload) return null;
+  await putFileToStorage(upload.uploadUrl, file);
+  return {
+    key: upload.key,
+    originalName: file.name,
+    contentType: file.type,
+    size: file.size,
+  };
+}
+
+export async function inspectBook({
+  objectKey,
+  originalName,
+  contentType,
+  size,
+  title,
+}) {
+  return request("/books/inspect", {
+    method: "POST",
+    cache: false,
+    body: JSON.stringify({
+      objectKey,
+      originalName,
+      contentType,
+      size,
+      title,
+    }),
+  });
+}
+
+export async function enhanceBook(bookId) {
+  const res = await request(`/books/${bookId}/enhance`, {
+    method: "POST",
+    cache: false,
+    keepalive: true,
+  });
+  invalidateCache(["/books", "/progress"]);
+  markCacheStale(["/auth/stats"]);
+  return res;
+}
+
+export async function uploadDocument({
+  title,
+  author,
+  genre,
+  content,
+  file,
+  objectKey,
+  originalName,
+  contentType,
+  size,
+}) {
   const token = localStorage.getItem("arn_token");
+
+  if (objectKey) {
+    const result = await request("/books/upload", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        author,
+        genre,
+        content: content && !content.startsWith("[") ? content : undefined,
+        objectKey,
+        originalName,
+        contentType,
+        size,
+      }),
+    });
+    invalidateCache(["/books", "/progress", "/auth/stats"]);
+    return result;
+  }
 
   if (file) {
     const upload = await createUpload(file);
     if (upload) {
-      let put;
-      try {
-        put = await fetch(upload.uploadUrl, {
-          method: "PUT",
-          headers: {
-            "Content-Type": file.type || "application/octet-stream",
-          },
-          body: file,
-        });
-      } catch {
-        throw new ApiError(
-          "The file could not be uploaded. Check your connection and try again.",
-        );
-      }
-      if (!put.ok) {
-        throw new ApiError("The file could not be uploaded. Please try again.", put.status);
-      }
+      await putFileToStorage(upload.uploadUrl, file);
 
       const result = await request("/books/upload", {
         method: "POST",

@@ -11,9 +11,23 @@ import {
 import FormattedBookText from "../Components/FormattedBookText";
 import {
   cleanSummaryMarkdown,
+  detectBookMetadata,
   looksLikeMarkdown,
 } from "../lib/formatContent";
 import * as api from "../api";
+
+const EMPTY_UPLOAD = {
+  title: "",
+  author: "",
+  genre: "",
+  content: "",
+  file: null,
+  objectKey: null,
+  originalName: "",
+  contentType: "",
+  size: 0,
+  fileStatus: "",
+};
 
 export default function Dashboard() {
   const navigate = useNavigate();
@@ -58,9 +72,12 @@ export default function Dashboard() {
   );
 
   const [showUpload, setShowUpload] = useState(false);
-  const [uploadData, setUploadData] = useState({ title: "", author: "", genre: "", content: "", file: null });
+  const [uploadData, setUploadData] = useState(EMPTY_UPLOAD);
   const [uploading, setUploading] = useState(false);
   const [uploadMsg, setUploadMsg] = useState("");
+  const [preparingFile, setPreparingFile] = useState(false);
+  const prepareIdRef = useRef(0);
+  const mountedRef = useRef(true);
   const [readingMode, setReadingMode] = useState("summary"); // "summary" or "full"
   const [fullText, setFullText] = useState(null);
   const [fullTextLoading, setFullTextLoading] = useState(false);
@@ -71,6 +88,13 @@ export default function Dashboard() {
     const token = localStorage.getItem("arn_token");
     if (!token) { navigate("/login"); return; }
     loadData();
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -271,10 +295,20 @@ export default function Dashboard() {
     setUploadMsg("");
     try {
       const res = await api.uploadDocument(uploadData);
-      setUploadMsg(`Uploaded! ${res.chaptersCreated} chapter(s) created.`);
-      setUploadData({ title: "", author: "", genre: "", content: "", file: null });
+      setUploadMsg(`Uploaded! ${res.chaptersCreated} chapter(s) ready. Summaries are being polished in the background.`);
+      setUploadData(EMPTY_UPLOAD);
       await loadData();
-      setTimeout(() => { setShowUpload(false); setUploadMsg(""); }, 1500);
+      api
+        .enhanceBook(res.bookId)
+        .then(() => {
+          if (mountedRef.current) loadData();
+        })
+        .catch((err) => console.warn("Background book enhancement failed:", err));
+      setTimeout(() => {
+        if (!mountedRef.current) return;
+        setShowUpload(false);
+        setUploadMsg("");
+      }, 1800);
     } catch (e) {
       setUploadMsg(e.message);
     } finally {
@@ -282,27 +316,130 @@ export default function Dashboard() {
     }
   }
 
-  function handleFileRead(e) {
+  function handleContentChange(value) {
+    setUploadData((prev) => {
+      const next = { ...prev, content: value };
+      if (!prev.file && !prev.objectKey && value.trim()) {
+        const meta = detectBookMetadata(value, "");
+        if (!prev.author && meta.author) next.author = meta.author;
+        if (!prev.genre && meta.genre) next.genre = meta.genre;
+      }
+      return next;
+    });
+  }
+
+  async function handleFileRead(e) {
     const file = e.target.files?.[0];
     if (!file) return;
+    const prepareId = ++prepareIdRef.current;
     const ext = file.name.split(".").pop().toLowerCase();
     const binaryTypes = ["pdf", "docx", "doc", "odt"];
-    if (binaryTypes.includes(ext)) {
-      setUploadData(prev => ({ ...prev, file, content: `[${ext.toUpperCase()} file loaded]`, title: prev.title || file.name.replace(/\.[^.]+$/, "") }));
-    } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        const text = String(reader.result || "");
-        const isLarge = new Blob([text]).size > 3 * 1024 * 1024;
-        setUploadData(prev => ({
+    const filenameTitle = file.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim();
+    const isBinary = binaryTypes.includes(ext);
+
+    setUploadMsg("");
+    setPreparingFile(true);
+    setUploadData((prev) => ({
+      ...EMPTY_UPLOAD,
+      title: filenameTitle || prev.title,
+      file: isBinary ? file : null,
+      content: isBinary ? `[${ext.toUpperCase()} file loaded]` : "",
+      originalName: file.name,
+      contentType: file.type,
+      size: file.size,
+      fileStatus: isBinary ? "Preparing upload..." : "Reading text...",
+    }));
+
+    if (isBinary) {
+      try {
+        const prepared = await api.prepareUpload(file);
+        if (prepareId !== prepareIdRef.current) return;
+        if (!prepared) {
+          setUploadData((prev) => ({
+            ...prev,
+            file,
+            fileStatus: "File ready to upload",
+          }));
+          return;
+        }
+
+        setUploadData((prev) => ({
           ...prev,
-          file: isLarge ? file : null,
-          content: isLarge ? "" : text,
-          title: prev.title || file.name.replace(/\.[^.]+$/, ""),
+          objectKey: prepared.key,
+          originalName: file.name,
+          contentType: file.type,
+          size: file.size,
+          fileStatus: "Detecting author and genre...",
         }));
-      };
-      reader.readAsText(file);
+
+        try {
+          const meta = await api.inspectBook({
+            objectKey: prepared.key,
+            originalName: file.name,
+            contentType: file.type,
+            size: file.size,
+            title: filenameTitle,
+          });
+          if (prepareId !== prepareIdRef.current) return;
+          setUploadData((prev) => ({
+            ...prev,
+            title: prev.title || meta.title || filenameTitle,
+            author: prev.author || meta.author || "",
+            genre: prev.genre || meta.genre || "",
+            fileStatus:
+              meta.author || meta.genre
+                ? "Author and genre detected automatically"
+                : "File ready to upload",
+          }));
+        } catch {
+          if (prepareId !== prepareIdRef.current) return;
+          setUploadData((prev) => ({
+            ...prev,
+            fileStatus: "File ready to upload",
+          }));
+        }
+      } catch (err) {
+        if (prepareId !== prepareIdRef.current) return;
+        setUploadData((prev) => ({
+          ...prev,
+          file,
+          fileStatus: err.message || "File ready to upload",
+        }));
+      } finally {
+        if (prepareId === prepareIdRef.current) setPreparingFile(false);
+      }
+      return;
     }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (prepareId !== prepareIdRef.current) return;
+      const text = String(reader.result || "");
+      const isLarge = new Blob([text]).size > 3 * 1024 * 1024;
+      const meta = detectBookMetadata(text, file.name);
+      setUploadData((prev) => ({
+        ...prev,
+        file: isLarge ? file : null,
+        content: isLarge ? "" : text,
+        title: prev.title || meta.title || filenameTitle,
+        author: prev.author || meta.author || "",
+        genre: prev.genre || meta.genre || "",
+        fileStatus: isLarge
+          ? "Large text file ready to upload"
+          : "Text loaded and details detected",
+      }));
+      setPreparingFile(false);
+    };
+    reader.onerror = () => {
+      if (prepareId !== prepareIdRef.current) return;
+      setUploadData((prev) => ({
+        ...prev,
+        file,
+        fileStatus: "Could not read the file",
+      }));
+      setPreparingFile(false);
+    };
+    reader.readAsText(file);
   }
 
   if (loading) {
@@ -975,18 +1112,35 @@ export default function Dashboard() {
                 <label className="block text-sm text-gray-600 mb-1">Upload a file or paste content *</label>
                 <label className="flex items-center justify-center gap-2 px-4 py-3 bg-gray-50 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer hover:border-orange-400 transition-colors mb-2">
                   <svg className="w-5 h-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                  <span className="text-sm text-gray-500">{uploadData.content || uploadData.file ? "File loaded - change file" : "Choose a file (.pdf, .docx, .doc, .txt, .md, .html, .rtf)"}</span>
+                  <span className="text-sm text-gray-500">
+                    {preparingFile
+                      ? uploadData.fileStatus || "Reading file..."
+                      : uploadData.fileStatus ||
+                        (uploadData.content || uploadData.file || uploadData.objectKey
+                          ? "File loaded - change file"
+                          : "Choose a file (.pdf, .docx, .doc, .txt, .md, .html, .rtf)")}
+                  </span>
                   <input type="file" accept=".pdf,.docx,.doc,.txt,.md,.html,.rtf,.odt,.text" onChange={handleFileRead} className="hidden" />
                 </label>
-                <textarea value={uploadData.content} onChange={e => setUploadData(prev => ({ ...prev, content: e.target.value }))}
+                {preparingFile && (
+                  <div className="mb-2 flex items-center gap-2 text-xs text-orange-600">
+                    <svg className="h-4 w-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                      <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                      <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                    </svg>
+                    Uploading and reading the file details...
+                  </div>
+                )}
+                <textarea value={uploadData.content} onChange={e => handleContentChange(e.target.value)}
                   rows={6} className="w-full px-4 py-3 bg-gray-50 border border-gray-200 rounded-xl text-sm text-gray-900 focus:outline-none focus:border-orange-400 resize-none font-mono"
                   placeholder="Or paste your text content here..." />
+                <p className="mt-2 text-xs text-gray-400">Title, author and genre are filled automatically when they can be detected. You can edit them before uploading.</p>
               </div>
               <div className="flex justify-end gap-3 pt-2">
                 <button onClick={() => setShowUpload(false)} className="px-5 py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-sm font-medium transition-colors">Cancel</button>
-                <button onClick={handleUpload} disabled={uploading || !uploadData.title || (!uploadData.content && !uploadData.file)}
+                <button onClick={handleUpload} disabled={uploading || preparingFile || !uploadData.title || (!uploadData.content && !uploadData.file && !uploadData.objectKey)}
                   className="px-5 py-2.5 bg-orange-500 hover:bg-orange-600 disabled:bg-orange-300 text-white rounded-xl text-sm font-medium transition-colors">
-                  {uploading ? "Uploading..." : "Upload Document"}
+                  {uploading ? "Uploading..." : preparingFile ? "Preparing..." : "Upload Document"}
                 </button>
               </div>
             </div>

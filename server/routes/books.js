@@ -17,6 +17,7 @@ import {
 } from "../storage.js";
 import {
   cleanExtractedText,
+  detectBookMetadata,
   extractTextForSummary,
   formatFallbackChapterContent,
   formatSummaryMarkdown,
@@ -96,6 +97,38 @@ async function extractTextFromBuffer(buffer, ext, mime = "") {
   return buffer.toString("utf-8");
 }
 
+async function extractInspectPreview(buffer, ext, mime = "") {
+  if (ext === "pdf" || mime === "application/pdf") {
+    const result = await pdfParse(buffer, { max: 4 });
+    return { text: result.text || "", info: result.info || null };
+  }
+
+  if (
+    ext === "docx" ||
+    ext === "doc" ||
+    mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+    mime === "application/msword"
+  ) {
+    try {
+      const result = await mammoth.extractRawText({ buffer });
+      return { text: (result.value || "").slice(0, 20000), info: null };
+    } catch {
+      return { text: buffer.toString("utf-8").slice(0, 20000), info: null };
+    }
+  }
+
+  if (ext === "rtf" || mime === "application/rtf") {
+    const text = buffer
+      .toString("utf-8")
+      .replace(/\{\\[^{}]*\}/g, "")
+      .replace(/\\[a-z]+\d*\s?/gi, "")
+      .replace(/[{}]/g, "");
+    return { text: text.slice(0, 20000), info: null };
+  }
+
+  return { text: buffer.toString("utf-8").slice(0, 20000), info: null };
+}
+
 router.post("/upload-url", authenticateToken, async (req, res) => {
   try {
     if (!storageConfigured) {
@@ -127,6 +160,46 @@ router.post("/upload-url", authenticateToken, async (req, res) => {
     res
       .status(e.status || 500)
       .json({ error: e.message || "Failed to prepare upload" });
+  }
+});
+
+router.post("/inspect", authenticateToken, async (req, res) => {
+  try {
+    const { objectKey, originalName, contentType, title } = req.body || {};
+    if (
+      !objectKey ||
+      !isR2Key(objectKey) ||
+      !objectKey.startsWith(`uploads/${req.user.id}/`)
+    ) {
+      return res.status(400).json({ error: "Invalid upload key" });
+    }
+    if (!storageConfigured) {
+      return res.status(503).json({ error: "Object storage is not configured" });
+    }
+
+    const object = await getObjectStream(objectKey);
+    const chunks = [];
+    for await (const chunk of object.Body) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    const filename = originalName || objectKey.split("/").pop() || "";
+    const ext = extensionOf(filename, extensionOf(objectKey));
+    const mime = contentType || object.ContentType || "";
+    const preview = await extractInspectPreview(buffer, ext, mime);
+    const metadata = detectBookMetadata({
+      text: preview.text,
+      filename,
+      title,
+      pdfInfo: preview.info,
+    });
+
+    return res.json({
+      title: metadata.title,
+      author: metadata.author,
+      genre: metadata.genre || "General",
+    });
+  } catch (e) {
+    console.error("Inspect upload:", e);
+    return res.status(500).json({ error: "Could not inspect the file" });
   }
 });
 
@@ -399,6 +472,11 @@ router.get("/search-online/:query", authenticateToken, async (req, res) => {
 });
 
 // ---- Book Cover Finder ----
+function fallbackCoverUrl(title) {
+  const seed = encodeURIComponent(title || "Untitled");
+  return `https://api.dicebear.com/9.x/shapes/svg?seed=${seed}&backgroundColor=f97316,ef4444,8b5cf6,3b82f6,10b981,f59e0b&size=200`;
+}
+
 async function findBookCover(title, author) {
   // Try Open Library search for a real cover
   try {
@@ -414,9 +492,65 @@ async function findBookCover(title, author) {
     }
   } catch {}
 
-  // Fallback: nice gradient cover with book icon via DiceBear
-  const seed = encodeURIComponent(title);
-  return `https://api.dicebear.com/9.x/shapes/svg?seed=${seed}&backgroundColor=f97316,ef4444,8b5cf6,3b82f6,10b981,f59e0b&size=200`;
+  return fallbackCoverUrl(title);
+}
+
+// ---- AI Metadata Detection (author + genre) ----
+async function detectMetadataWithAI(text, title) {
+  const apiKey = process.env.GROQ_API_KEY;
+  if (!apiKey) return {};
+
+  const excerpt = cleanExtractedText(text).slice(0, 10000);
+
+  try {
+    const response = await fetch(
+      "https://api.groq.com/openai/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "llama-3.3-70b-versatile",
+          messages: [
+            {
+              role: "system",
+              content:
+                'You identify book metadata. Respond with ONLY valid JSON in this exact shape: {"author":"Author Name or Unknown","genre":"Short genre label such as Fiction, Cybersecurity, History, Business, Science Fiction"}',
+            },
+            {
+              role: "user",
+              content: `Identify the author and genre of this book.\n\nTitle: "${title}"\n\n--- BOOK TEXT (first pages) ---\n${excerpt}`,
+            },
+          ],
+          temperature: 0.1,
+          max_tokens: 120,
+        }),
+      },
+    );
+
+    const data = await response.json();
+    let content = data?.choices?.[0]?.message?.content?.trim() || "";
+    content = content
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
+    const parsed = JSON.parse(content);
+    const author =
+      parsed?.author && String(parsed.author).toLowerCase() !== "unknown"
+        ? String(parsed.author).trim().slice(0, 80)
+        : "";
+    const genre =
+      parsed?.genre &&
+      !/^(unknown|general|other)$/i.test(String(parsed.genre).trim())
+        ? String(parsed.genre).trim().slice(0, 60)
+        : "";
+    return { author, genre };
+  } catch (e) {
+    console.error("AI metadata detection failed:", e.message);
+    return {};
+  }
 }
 
 // ---- AI Author Detection ----
@@ -682,15 +816,6 @@ router.post(
           .json({ error: "Object storage is not configured" });
       }
 
-      if (
-        !author ||
-        author.trim() === "" ||
-        author.trim().toLowerCase() === "unknown"
-      ) {
-        const detectedAuthor = await detectAuthor(content, title);
-        if (detectedAuthor) author = detectedAuthor;
-      }
-
       if (/<[^>]+>/.test(content)) {
         content = content
           .replace(/<br\s*\/?>/gi, "\n")
@@ -701,17 +826,30 @@ router.post(
 
       content = cleanExtractedText(content);
 
+      const metadata = detectBookMetadata({
+        text: content.slice(0, 20000),
+        filename: originalName || "",
+        title,
+        author,
+        genre,
+      });
+      title = metadata.title || title;
+      author = metadata.author || "";
+      genre = metadata.genre || "";
+
       const wordCount = content.split(/\s+/).length;
       const estimatedPages = Math.max(1, Math.round(wordCount / 250));
 
-      const coverUrl = await findBookCover(title, author);
+      // Use an instant placeholder cover. The background enhancement updates it
+      // with a real cover if one is available.
+      const coverUrl = fallbackCoverUrl(title);
 
       const result = await pool.query(
         "INSERT INTO books (title, author, genre, cover_url, description, pages, published_year, rating, uploaded_by, full_text) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id",
         [
           title,
           author || "Unknown",
-          genre || "Personal",
+          genre || "General",
           coverUrl,
           `~${estimatedPages} pages, ~${wordCount} words`,
           estimatedPages,
@@ -745,14 +883,18 @@ router.post(
         ]);
       }
 
-      const chapters = await summarizeIntoChapters(content, title, author);
+      // Return immediately with fast local chapters. AI summaries and cover
+      // metadata are generated in the background by /:id/enhance.
+      const chapters = basicChapterGrouping(content);
 
-      for (let i = 0; i < chapters.length; i++) {
-        await pool.query(
-          "INSERT INTO chapters (book_id, chapter_number, title, content) VALUES ($1,$2,$3,$4)",
-          [bookId, i + 1, chapters[i].title, chapters[i].content],
-        );
-      }
+      await Promise.all(
+        chapters.map((chapter, index) =>
+          pool.query(
+            "INSERT INTO chapters (book_id, chapter_number, title, content) VALUES ($1,$2,$3,$4)",
+            [bookId, index + 1, chapter.title, chapter.content],
+          ),
+        ),
+      );
 
       await pool.query(
         "INSERT INTO reading_progress (user_id, book_id, current_chapter, progress_percent, streak_days) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING",
@@ -763,6 +905,11 @@ router.post(
         message: "Document uploaded",
         bookId,
         chaptersCreated: chapters.length,
+        title,
+        author: author || "Unknown",
+        genre: genre || "General",
+        coverUrl,
+        processing: true,
       });
     } catch (e) {
       console.error("Upload document:", e);
@@ -770,6 +917,87 @@ router.post(
     }
   },
 );
+
+// Background enhancement: AI metadata, real cover and AI chapter summaries.
+router.post("/:id/enhance", authenticateToken, async (req, res) => {
+  try {
+    const book = (
+      await pool.query(
+        "SELECT * FROM books WHERE id=$1 AND uploaded_by=$2",
+        [req.params.id, req.user.id],
+      )
+    ).rows[0];
+    if (!book) return res.status(404).json({ error: "Book not found" });
+
+    const content = book.full_text || "";
+    const local = detectBookMetadata({
+      text: content.slice(0, 20000),
+      filename: book.file_path || "",
+      title: book.title,
+      author: book.author,
+      genre: book.genre,
+    });
+
+    let author =
+      book.author && book.author !== "Unknown"
+        ? book.author
+        : local.author || "";
+    let genre =
+      book.genre && !/^(general|personal|unknown)$/i.test(book.genre)
+        ? book.genre
+        : local.genre || "";
+
+    const needsAiMetadata = !author || !genre;
+    const [aiMeta, cover] = await Promise.all([
+      needsAiMetadata
+        ? detectMetadataWithAI(content, book.title)
+        : Promise.resolve({}),
+      findBookCover(book.title, author || local.author || ""),
+    ]);
+
+    if (aiMeta.author && (!author || author === "Unknown")) {
+      author = aiMeta.author;
+    }
+    if (aiMeta.genre && (!genre || genre === "General")) {
+      genre = aiMeta.genre;
+    }
+
+    const finalAuthor = author || "Unknown";
+    const finalGenre = genre || "General";
+    const finalCover = cover || book.cover_url || fallbackCoverUrl(book.title);
+
+    const chapters = await summarizeIntoChapters(
+      content,
+      book.title,
+      finalAuthor,
+    );
+
+    await pool.query(
+      "UPDATE books SET author=$1, genre=$2, cover_url=$3 WHERE id=$4",
+      [finalAuthor, finalGenre, finalCover, book.id],
+    );
+    await pool.query("DELETE FROM chapters WHERE book_id=$1", [book.id]);
+    await Promise.all(
+      chapters.map((chapter, index) =>
+        pool.query(
+          "INSERT INTO chapters (book_id, chapter_number, title, content) VALUES ($1,$2,$3,$4)",
+          [book.id, index + 1, chapter.title, chapter.content],
+        ),
+      ),
+    );
+
+    res.json({
+      message: "Book enhanced",
+      author: finalAuthor,
+      genre: finalGenre,
+      coverUrl: finalCover,
+      chaptersCreated: chapters.length,
+    });
+  } catch (e) {
+    console.error("Enhance book:", e);
+    res.status(500).json({ error: "Could not finish processing the book" });
+  }
+});
 
 // User deletes their own uploaded book
 router.delete("/:id", authenticateToken, async (req, res) => {
