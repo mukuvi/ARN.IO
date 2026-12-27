@@ -211,17 +211,6 @@ export default function Home() {
                 </Link>
               )}
             </motion.div>
-
-            <motion.p
-              variants={{
-                hidden: { opacity: 0 },
-                show: { opacity: 1, transition: { duration: 0.6 } },
-              }}
-              className="mt-6 text-sm text-gray-400"
-            >
-              PDF, DOCX, TXT, Markdown, HTML and RTF. Your library, notes and
-              progress in one place.
-            </motion.p>
           </motion.div>
 
           <motion.div
