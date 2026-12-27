@@ -24,9 +24,103 @@ export class ApiError extends Error {
   }
 }
 
+const CACHE_PREFIX = "arn_api_cache_v1:";
+const DEFAULT_CACHE_TTL = 5 * 60 * 1000;
+const memoryCache = new Map();
+
+function getStorage() {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function readCacheEntry(path) {
+  if (memoryCache.has(path)) return memoryCache.get(path);
+  const storage = getStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(CACHE_PREFIX + path);
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    if (!entry || typeof entry.ts !== "number" || !("data" in entry)) {
+      return null;
+    }
+    memoryCache.set(path, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
+function writeCacheEntry(path, data) {
+  const entry = { data, ts: Date.now() };
+  memoryCache.set(path, entry);
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    storage.setItem(CACHE_PREFIX + path, JSON.stringify(entry));
+  } catch {
+    // Storage can be full or unavailable; the in-memory cache still works.
+  }
+}
+
+export function getCached(path) {
+  const entry = readCacheEntry(path);
+  return entry ? entry.data : undefined;
+}
+
+export function clearApiCache() {
+  memoryCache.clear();
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key?.startsWith(CACHE_PREFIX)) keys.push(key);
+    }
+    keys.forEach((key) => storage.removeItem(key));
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
+function invalidateCache(prefixes) {
+  const matches = (path) =>
+    prefixes.some(
+      (prefix) =>
+        path === prefix ||
+        path.startsWith(`${prefix}/`) ||
+        path.startsWith(`${prefix}?`),
+    );
+
+  for (const key of Array.from(memoryCache.keys())) {
+    if (matches(key)) memoryCache.delete(key);
+  }
+
+  const storage = getStorage();
+  if (!storage) return;
+  try {
+    const keys = [];
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key?.startsWith(CACHE_PREFIX)) continue;
+      const path = key.slice(CACHE_PREFIX.length);
+      if (matches(path)) keys.push(key);
+    }
+    keys.forEach((key) => storage.removeItem(key));
+  } catch {
+    // Ignore storage access errors.
+  }
+}
+
 function handleSessionExpired(message) {
   localStorage.removeItem("arn_token");
   localStorage.removeItem("arn_user");
+  clearApiCache();
   if (typeof window === "undefined") return;
   if (message) {
     sessionStorage.setItem("arn_login_notice", message);
@@ -85,7 +179,7 @@ function throwIfNotOk(res, data, fallbackMessage) {
   );
 }
 
-async function request(path, options = {}) {
+async function fetchAndParse(path, options = {}) {
   let res;
   try {
     res = await fetch(`${API}${path}`, { ...options, headers: headers() });
@@ -98,41 +192,98 @@ async function request(path, options = {}) {
   return data;
 }
 
-export const register = (name, email, password) =>
-  request("/auth/register", {
+function revalidateCache(path, options) {
+  fetchAndParse(path, options)
+    .then((data) => writeCacheEntry(path, data))
+    .catch(() => {
+      // Keep showing cached data if a background refresh fails.
+    });
+}
+
+async function request(path, options = {}) {
+  const method = String(options.method || "GET").toUpperCase();
+  const {
+    cache = true,
+    cacheTtl = DEFAULT_CACHE_TTL,
+    ...fetchOptions
+  } = options;
+  const shouldCache = method === "GET" && cache !== false;
+
+  if (shouldCache) {
+    const entry = readCacheEntry(path);
+    if (entry) {
+      if (Date.now() - entry.ts > cacheTtl) {
+        revalidateCache(path, fetchOptions);
+      }
+      return entry.data;
+    }
+  }
+
+  const data = await fetchAndParse(path, fetchOptions);
+  if (shouldCache) writeCacheEntry(path, data);
+  return data;
+}
+
+export async function register(name, email, password) {
+  const data = await request("/auth/register", {
     method: "POST",
     body: JSON.stringify({ name, email, password }),
   });
-export const login = (email, password) =>
-  request("/auth/login", {
+  clearApiCache();
+  return data;
+}
+export async function login(email, password) {
+  const data = await request("/auth/login", {
     method: "POST",
     body: JSON.stringify({ email, password }),
   });
+  clearApiCache();
+  return data;
+}
 export const getMe = () => request("/auth/me");
-export const updateProfile = (data) =>
-  request("/auth/profile", { method: "PUT", body: JSON.stringify(data) });
+export async function updateProfile(data) {
+  const res = await request("/auth/profile", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+  invalidateCache(["/auth/me", "/auth/stats"]);
+  return res;
+}
 export const changePassword = (currentPassword, newPassword) =>
   request("/auth/password", {
     method: "PUT",
     body: JSON.stringify({ currentPassword, newPassword }),
   });
-export const deleteAccount = (password) =>
-  request("/auth/account", {
+export async function deleteAccount(password) {
+  const res = await request("/auth/account", {
     method: "DELETE",
     body: JSON.stringify({ password }),
   });
+  clearApiCache();
+  return res;
+}
 export const getStats = () => request("/auth/stats");
 export const getAiSettings = () => request("/auth/ai-settings");
-export const saveAiSettings = (data) =>
-  request("/auth/ai-settings", { method: "PUT", body: JSON.stringify(data) });
-export const deleteAiSettings = () =>
-  request("/auth/ai-settings", { method: "DELETE" });
+export async function saveAiSettings(data) {
+  const res = await request("/auth/ai-settings", {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+  invalidateCache(["/auth/ai-settings"]);
+  return res;
+}
+export async function deleteAiSettings() {
+  const res = await request("/auth/ai-settings", { method: "DELETE" });
+  invalidateCache(["/auth/ai-settings"]);
+  return res;
+}
 
 export const getBooks = () => request("/books");
 export const getBook = (id) => request(`/books/${id}`);
 export const getChapter = (bookId, chapterNum) =>
   request(`/books/${bookId}/chapters/${chapterNum}`);
-export const getFullText = (bookId) => request(`/books/${bookId}/full-text`);
+export const getFullText = (bookId) =>
+  request(`/books/${bookId}/full-text`, { cache: false });
 export async function getBookFile(bookId) {
   const token = localStorage.getItem("arn_token");
   let res;
@@ -158,10 +309,15 @@ export async function getBookFile(bookId) {
 }
 export const searchBooks = (query) =>
   request(`/books/search/${encodeURIComponent(query)}`);
-export const deleteBook = (bookId) =>
-  request(`/books/${bookId}`, { method: "DELETE" });
+export async function deleteBook(bookId) {
+  const res = await request(`/books/${bookId}`, { method: "DELETE" });
+  invalidateCache(["/books", "/progress", "/auth/stats"]);
+  return res;
+}
 export const searchBooksOnline = (query) =>
-  request(`/books/search-online/${encodeURIComponent(query)}`);
+  request(`/books/search-online/${encodeURIComponent(query)}`, {
+    cache: false,
+  });
 async function createUpload(file) {
   let res;
   try {
@@ -207,7 +363,7 @@ export async function uploadDocument({ title, author, genre, content, file }) {
         throw new ApiError("The file could not be uploaded. Please try again.", put.status);
       }
 
-      return request("/books/upload", {
+      const result = await request("/books/upload", {
         method: "POST",
         body: JSON.stringify({
           title,
@@ -220,6 +376,8 @@ export async function uploadDocument({ title, author, genre, content, file }) {
           size: file.size,
         }),
       });
+      invalidateCache(["/books", "/progress", "/auth/stats"]);
+      return result;
     }
   }
 
@@ -251,53 +409,106 @@ export async function uploadDocument({ title, author, genre, content, file }) {
     data,
     "The document could not be uploaded. Please try again.",
   );
+  invalidateCache(["/books", "/progress", "/auth/stats"]);
   return data;
 }
 
 export const getProgress = () => request("/progress");
 export const getStreak = () => request("/progress/streak");
-export const updateProgress = (bookId, data) =>
-  request(`/progress/${bookId}`, { method: "PUT", body: JSON.stringify(data) });
-export const removeFromList = (bookId) =>
-  request(`/progress/${bookId}`, { method: "DELETE" });
+export async function updateProgress(bookId, data) {
+  const res = await request(`/progress/${bookId}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+  invalidateCache(["/progress", "/auth/stats"]);
+  return res;
+}
+export async function removeFromList(bookId) {
+  const res = await request(`/progress/${bookId}`, { method: "DELETE" });
+  invalidateCache(["/progress", "/auth/stats"]);
+  return res;
+}
 
-export const createNote = (bookId, chapterNumber, content, noteType) =>
-  request("/notes", {
+export async function createNote(bookId, chapterNumber, content, noteType) {
+  const res = await request("/notes", {
     method: "POST",
     body: JSON.stringify({ bookId, chapterNumber, content, noteType }),
   });
+  invalidateCache(["/notes", "/auth/stats"]);
+  return res;
+}
 export const getBookNotes = (bookId) => request(`/notes/book/${bookId}`);
-export const deleteNote = (id) => request(`/notes/${id}`, { method: "DELETE" });
+export async function deleteNote(id) {
+  const res = await request(`/notes/${id}`, { method: "DELETE" });
+  invalidateCache(["/notes", "/auth/stats"]);
+  return res;
+}
 
-export const aiChat = (bookId, message) =>
-  request("/ai/chat", { method: "POST", body: JSON.stringify({ bookId, message }) });
+export async function aiChat(bookId, message) {
+  const res = await request("/ai/chat", {
+    method: "POST",
+    body: JSON.stringify({ bookId, message }),
+  });
+  invalidateCache(["/ai", "/auth/stats"]);
+  return res;
+}
 export const getAiHistory = (bookId) => request(`/ai/history/${bookId}`);
-export const clearAiHistory = (bookId) =>
-  request(`/ai/history/${bookId}`, { method: "DELETE" });
+export async function clearAiHistory(bookId) {
+  const res = await request(`/ai/history/${bookId}`, { method: "DELETE" });
+  invalidateCache(["/ai"]);
+  return res;
+}
 
 export const adminGetStats = () => request("/admin/stats");
 export const adminGetUsers = () => request("/admin/users");
-export const adminUpdateRole = (userId, role) =>
-  request(`/admin/users/${userId}/role`, {
+export async function adminUpdateRole(userId, role) {
+  const res = await request(`/admin/users/${userId}/role`, {
     method: "PUT",
     body: JSON.stringify({ role }),
   });
-export const adminDeleteUser = (userId) =>
-  request(`/admin/users/${userId}`, { method: "DELETE" });
-export const adminBlacklistUser = (userId, blacklisted, reason) =>
-  request(`/admin/users/${userId}/blacklist`, {
+  invalidateCache(["/admin"]);
+  return res;
+}
+export async function adminDeleteUser(userId) {
+  const res = await request(`/admin/users/${userId}`, { method: "DELETE" });
+  invalidateCache(["/admin"]);
+  return res;
+}
+export async function adminBlacklistUser(userId, blacklisted, reason) {
+  const res = await request(`/admin/users/${userId}/blacklist`, {
     method: "PUT",
     body: JSON.stringify({ blacklisted, reason }),
   });
+  invalidateCache(["/admin"]);
+  return res;
+}
 export const adminGetBooks = () => request("/admin/books");
-export const adminCreateBook = (data) =>
-  request("/admin/books", { method: "POST", body: JSON.stringify(data) });
-export const adminUpdateBook = (id, data) =>
-  request(`/admin/books/${id}`, { method: "PUT", body: JSON.stringify(data) });
-export const adminDeleteBook = (id) =>
-  request(`/admin/books/${id}`, { method: "DELETE" });
-export const adminAddChapter = (bookId, data) =>
-  request(`/admin/books/${bookId}/chapters`, {
+export async function adminCreateBook(data) {
+  const res = await request("/admin/books", {
     method: "POST",
     body: JSON.stringify(data),
   });
+  invalidateCache(["/admin", "/books", "/progress", "/auth/stats"]);
+  return res;
+}
+export async function adminUpdateBook(id, data) {
+  const res = await request(`/admin/books/${id}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+  invalidateCache(["/admin", "/books", "/progress", "/auth/stats"]);
+  return res;
+}
+export async function adminDeleteBook(id) {
+  const res = await request(`/admin/books/${id}`, { method: "DELETE" });
+  invalidateCache(["/admin", "/books", "/progress", "/auth/stats"]);
+  return res;
+}
+export async function adminAddChapter(bookId, data) {
+  const res = await request(`/admin/books/${bookId}/chapters`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+  invalidateCache(["/admin", "/books", "/progress", "/auth/stats"]);
+  return res;
+}

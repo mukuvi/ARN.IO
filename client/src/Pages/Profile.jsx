@@ -16,13 +16,21 @@ const AI_PRESETS = {
 
 export default function Profile() {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
-  const [stats, setStats] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const cachedMe = api.getCached("/auth/me");
+  const cachedStats = api.getCached("/auth/stats");
+  const cachedAi = api.getCached("/auth/ai-settings");
+  const cachedSettings = cachedAi?.settings || null;
+  const cachedUser = cachedMe?.user || null;
 
-  const [editName, setEditName] = useState("");
-  const [editBio, setEditBio] = useState("");
-  const [editPic, setEditPic] = useState("");
+  const [user, setUser] = useState(() => cachedUser);
+  const [stats, setStats] = useState(() => cachedStats?.stats || null);
+  const [loading, setLoading] = useState(
+    () => !(localStorage.getItem("arn_token") && cachedMe),
+  );
+
+  const [editName, setEditName] = useState(() => cachedUser?.name || "");
+  const [editBio, setEditBio] = useState(() => cachedUser?.bio || "");
+  const [editPic, setEditPic] = useState(() => cachedUser?.profilePic || "");
   const [picFile, setPicFile] = useState(null);
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
@@ -36,10 +44,16 @@ export default function Profile() {
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const [aiSettings, setAiSettings] = useState(null);
-  const [aiProvider, setAiProvider] = useState("groq");
-  const [aiModel, setAiModel] = useState(AI_PRESETS.groq.model);
-  const [aiBaseUrl, setAiBaseUrl] = useState(AI_PRESETS.groq.baseUrl);
+  const [aiSettings, setAiSettings] = useState(() => cachedSettings);
+  const [aiProvider, setAiProvider] = useState(
+    () => cachedSettings?.provider || "groq",
+  );
+  const [aiModel, setAiModel] = useState(
+    () => cachedSettings?.model || AI_PRESETS.groq.model,
+  );
+  const [aiBaseUrl, setAiBaseUrl] = useState(
+    () => cachedSettings?.baseUrl || AI_PRESETS.groq.baseUrl,
+  );
   const [aiKey, setAiKey] = useState("");
   const [aiMsg, setAiMsg] = useState("");
   const [aiSaving, setAiSaving] = useState(false);
@@ -127,6 +141,7 @@ export default function Profile() {
   }
 
   function logout() {
+    api.clearApiCache();
     localStorage.removeItem("arn_token");
     localStorage.removeItem("arn_user");
     navigate("/");

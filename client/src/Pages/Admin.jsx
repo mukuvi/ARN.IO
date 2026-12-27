@@ -6,12 +6,22 @@ import * as api from "../api";
 
 export default function Admin() {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const cachedMe = api.getCached("/auth/me");
+  const cachedStats = api.getCached("/admin/stats");
+  const cachedUsers = api.getCached("/admin/users");
+  const cachedBooks = api.getCached("/admin/books");
+  const hasCachedAdmin = Boolean(
+    cachedMe && cachedStats && cachedUsers && cachedBooks,
+  );
+
+  const [user, setUser] = useState(() => cachedMe?.user || null);
+  const [loading, setLoading] = useState(
+    () => !(localStorage.getItem("arn_token") && hasCachedAdmin),
+  );
   const [tab, setTab] = useState("overview");
-  const [stats, setStats] = useState(null);
-  const [users, setUsers] = useState([]);
-  const [books, setBooks] = useState([]);
+  const [stats, setStats] = useState(() => cachedStats?.stats || null);
+  const [users, setUsers] = useState(() => cachedUsers?.users || []);
+  const [books, setBooks] = useState(() => cachedBooks?.books || []);
   const [msg, setMsg] = useState("");
 
   const [showBookForm, setShowBookForm] = useState(false);

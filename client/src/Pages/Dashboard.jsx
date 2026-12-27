@@ -12,16 +12,25 @@ import * as api from "../api";
 
 export default function Dashboard() {
   const navigate = useNavigate();
-  const [user, setUser] = useState(null);
-  const [books, setBooks] = useState([]);
-  const [progress, setProgress] = useState([]);
-  const [stats, setStats] = useState(null);
+  const cachedMe = api.getCached("/auth/me");
+  const cachedBooks = api.getCached("/books");
+  const cachedProgress = api.getCached("/progress");
+  const cachedStats = api.getCached("/auth/stats");
+
+  const [user, setUser] = useState(() => cachedMe?.user || null);
+  const [books, setBooks] = useState(() => cachedBooks?.books || []);
+  const [progress, setProgress] = useState(
+    () => cachedProgress?.progress || [],
+  );
+  const [stats, setStats] = useState(() => cachedStats?.stats || null);
   const [selectedBook, setSelectedBook] = useState(null);
   const [chapters, setChapters] = useState([]);
   const [currentChapter, setCurrentChapter] = useState(null);
   const [tab, setTab] = useState("library");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(
+    () => !(localStorage.getItem("arn_token") && cachedMe && cachedBooks),
+  );
   const [chapterLoading, setChapterLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
@@ -38,7 +47,10 @@ export default function Dashboard() {
 
   const [onlineResults, setOnlineResults] = useState([]);
   const [searchLoading, setSearchLoading] = useState(false);
-  const [streak, setStreak] = useState({ current: 0, longest: 0, totalDays: 0 });
+  const [streak, setStreak] = useState(
+    () =>
+      cachedProgress?.streak || { current: 0, longest: 0, totalDays: 0 },
+  );
 
   const [showUpload, setShowUpload] = useState(false);
   const [uploadData, setUploadData] = useState({ title: "", author: "", genre: "", content: "", file: null });
