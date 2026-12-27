@@ -6,6 +6,8 @@ import Dashboard from "./Pages/Dashboard";
 import Profile from "./Pages/Profile";
 import Admin from "./Pages/Admin";
 import NotFound from "./Pages/NotFound";
+import Privacy from "./Pages/Privacy";
+import Terms from "./Pages/Terms";
 import { ToastProvider } from "./Components/Toast";
 
 export default function App() {
@@ -17,6 +19,8 @@ export default function App() {
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/profile" element={<Profile />} />
         <Route path="/mukuvi" element={<Admin />} />
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </ToastProvider>

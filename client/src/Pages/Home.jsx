@@ -362,18 +362,17 @@ export default function Home() {
               Features
             </a>
             <Link
-              to={user ? "/dashboard" : "/login"}
+              to="/privacy"
               className="transition-colors hover:text-orange-500"
             >
-              {user ? "Dashboard" : "Sign In"}
+              Privacy
             </Link>
-            <button
-              type="button"
-              onClick={copyLink}
+            <Link
+              to="/terms"
               className="transition-colors hover:text-orange-500"
             >
-              Copy Link
-            </button>
+              Terms of Service
+            </Link>
           </div>
         </div>
       </footer>
